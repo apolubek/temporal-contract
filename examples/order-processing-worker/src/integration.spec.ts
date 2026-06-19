@@ -1,5 +1,6 @@
 import { describe, expect, vi, beforeEach } from "vitest";
 import { Worker } from "@temporalio/worker";
+import { EffectSandboxPlugin } from "@temporal-contract/worker/worker";
 import { TypedClient, WorkflowValidationError } from "@temporal-contract/client";
 import { it as baseIt } from "@temporal-contract/testing/extension";
 import {
@@ -29,6 +30,13 @@ const it = baseIt.extend<{
         taskQueue: orderProcessingContract.taskQueue,
         workflowsPath: workflowPath("application/workflows"),
         activities,
+        bundlerOptions: {
+          webpackConfigHook: (config) => {
+            config.plugins = config.plugins ?? [];
+            config.plugins.push(new EffectSandboxPlugin());
+            return config;
+          },
+        },
       });
 
       // Start worker in background

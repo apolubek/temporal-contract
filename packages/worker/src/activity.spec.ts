@@ -384,8 +384,8 @@ describe("Worker Effect Package", () => {
       const activities = declareActivitiesHandler({
         contract,
         activities: {
-          // @ts-expect-error - intentionally returning invalid output
           strictOutputActivity: (_args) =>
+            // @ts-expect-error - intentionally returning invalid output
             Effect.succeed({ value: "not-a-number", status: "active" }),
         },
       });

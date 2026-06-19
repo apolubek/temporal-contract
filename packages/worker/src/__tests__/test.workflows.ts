@@ -1,6 +1,7 @@
 import { testContract } from "./test.contract.js";
 import { declareWorkflow } from "../workflow.js";
 import { sleep } from "@temporalio/workflow";
+import { Effect, Either } from "effect";
 
 export const simpleWorkflow = declareWorkflow({
   workflowName: "simpleWorkflow",
@@ -109,15 +110,19 @@ export const parentWorkflow = declareWorkflow({
     const results: string[] = [];
 
     for (let i = 0; i < args.count; i++) {
-      const childResult = await executeChildWorkflow(testContract, "childWorkflow", {
-        workflowId: `child-${i}`,
-        args: { id: i },
-      });
+      const childResult = await Effect.runPromise(
+        Effect.either(
+          executeChildWorkflow(testContract, "childWorkflow", {
+            workflowId: `child-${i}`,
+            args: { id: i },
+          }),
+        ),
+      );
 
-      if (childResult.isOk()) {
-        results.push(childResult.value.message);
+      if (Either.isRight(childResult)) {
+        results.push(childResult.right.message);
       } else {
-        results.push(`Error: ${childResult.error.message}`);
+        results.push(`Error: ${childResult.left.message}`);
       }
     }
 

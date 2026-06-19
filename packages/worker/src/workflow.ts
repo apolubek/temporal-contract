@@ -1,10 +1,10 @@
 // Entry point for workflow implementations.
 //
 // Workflows run inside Temporal's deterministic sandbox, which intercepts
-// timers, randomness, and Promise scheduling for replay. neverthrow's
-// `Result`/`ResultAsync` rely only on Promise scheduling, so they replay
-// deterministically alongside Temporal's machinery. Activity code (see
-// activity.ts) uses the same neverthrow API.
+// timers, randomness, and Promise scheduling for replay. Effect's pure
+// functional primitives (Effect.succeed, Effect.fail, Effect.tryPromise, etc.)
+// rely only on Promise scheduling, so they replay deterministically alongside
+// Temporal's machinery. Activity code (see activity.ts) uses the same Effect API.
 import type {
   ActivityDefinition,
   ContractDefinition,
@@ -39,7 +39,7 @@ import {
   WorkerInferInput,
   WorkerInferOutput,
 } from "./types.js";
-import type { ResultAsync } from "neverthrow";
+import type { Effect } from "effect";
 import {
   buildRawActivitiesProxy,
   createContinueAsNew,
@@ -517,7 +517,7 @@ type WorkflowContext<
   ) => void;
 
   /**
-   * Start a child workflow and return a typed handle with ResultAsync pattern
+   * Start a child workflow and return a typed handle as an Effect.
    *
    * Supports both same-contract and cross-contract child workflows:
    * - Same contract: Pass workflowName from current contract
@@ -526,24 +526,13 @@ type WorkflowContext<
    * @example
    * ```ts
    * // Same contract child workflow
-   * const childResult = await context.startChildWorkflow(myContract, 'processPayment', {
-   *   workflowId: 'payment-123',
-   *   args: { amount: 100 }
-   * });
-   *
-   * // Cross-contract child workflow (from another worker)
-   * const otherResult = await context.startChildWorkflow(otherContract, 'sendNotification', {
-   *   workflowId: 'notification-123',
-   *   args: { message: 'Hello' }
-   * });
-   *
-   * childResult.match(
-   *   async (handle) => {
-   *     const result = await handle.result();
-   *     // ... handle result
-   *   },
-   *   (error) => console.error('Failed to start:', error),
+   * const handle = await Effect.runPromise(
+   *   context.startChildWorkflow(myContract, 'processPayment', {
+   *     workflowId: 'payment-123',
+   *     args: { amount: 100 },
+   *   })
    * );
+   * const result = await Effect.runPromise(handle.result());
    * ```
    */
   startChildWorkflow: <
@@ -553,13 +542,13 @@ type WorkflowContext<
     contract: TChildContract,
     workflowName: TChildWorkflowName,
     options: TypedChildWorkflowOptions<TChildContract, TChildWorkflowName>,
-  ) => ResultAsync<
+  ) => Effect.Effect<
     TypedChildWorkflowHandle<TChildContract["workflows"][TChildWorkflowName]>,
     ChildWorkflowError | ChildWorkflowCancelledError | ChildWorkflowNotFoundError
   >;
 
   /**
-   * Execute a child workflow (start and wait for result) with ResultAsync pattern
+   * Execute a child workflow (start and wait for result) as an Effect.
    *
    * Supports both same-contract and cross-contract child workflows:
    * - Same contract: Pass workflowName from current contract
@@ -567,21 +556,11 @@ type WorkflowContext<
    *
    * @example
    * ```ts
-   * // Same contract child workflow
-   * const result = await context.executeChildWorkflow(myContract, 'processPayment', {
-   *   workflowId: 'payment-123',
-   *   args: { amount: 100 }
-   * });
-   *
-   * // Cross-contract child workflow (from another worker)
-   * const otherResult = await context.executeChildWorkflow(otherContract, 'sendNotification', {
-   *   workflowId: 'notification-123',
-   *   args: { message: 'Hello' }
-   * });
-   *
-   * result.match(
-   *   (output) => console.log('Payment processed:', output),
-   *   (error) => console.error('Processing failed:', error),
+   * const output = await Effect.runPromise(
+   *   context.executeChildWorkflow(myContract, 'processPayment', {
+   *     workflowId: 'payment-123',
+   *     args: { amount: 100 },
+   *   })
    * );
    * ```
    */
@@ -592,7 +571,7 @@ type WorkflowContext<
     contract: TChildContract,
     workflowName: TChildWorkflowName,
     options: TypedChildWorkflowOptions<TChildContract, TChildWorkflowName>,
-  ) => ResultAsync<
+  ) => Effect.Effect<
     ClientInferOutput<TChildContract["workflows"][TChildWorkflowName]>,
     ChildWorkflowError | ChildWorkflowCancelledError | ChildWorkflowNotFoundError
   >;
@@ -600,32 +579,32 @@ type WorkflowContext<
   /**
    * Run `fn` inside a cancellable Temporal scope. If the workflow (or an
    * ancestor scope) is cancelled while `fn` is in flight, the resulting
-   * ResultAsync resolves to `err(WorkflowCancelledError)` instead of
-   * rejecting — letting callers handle cancellation explicitly, typically
-   * to perform a graceful exit from the current step.
+   * Effect fails with `WorkflowCancelledError` — letting callers handle
+   * cancellation explicitly, typically to perform a graceful exit from
+   * the current step.
    *
-   * Non-cancellation errors thrown by `fn` resolve to
-   * `err(WorkflowScopeError)` (with the original error preserved on
-   * `cause`). Both failure modes ride neverthrow's railway, so
-   * `result.match(...)` is exhaustive — nothing escapes as an unhandled
-   * rejection.
+   * Non-cancellation errors thrown by `fn` fail with `WorkflowScopeError`
+   * (with the original error preserved on `cause`). Both failure modes are
+   * typed on the Effect error channel, so `Effect.match(...)` is exhaustive.
    *
    * @example
    * ```ts
    * implementation: async (context, args) => {
-   *   const result = await context.cancellableScope(async () => {
-   *     return context.activities.processStep(args);
-   *   });
+   *   const result = await Effect.runPromise(
+   *     Effect.either(context.cancellableScope(async () => {
+   *       return context.activities.processStep(args);
+   *     }))
+   *   );
    *
-   *   if (result.isErr()) {
-   *     if (result.error instanceof WorkflowCancelledError) {
+   *   if (Either.isLeft(result)) {
+   *     if (result.left instanceof WorkflowCancelledError) {
    *       // workflow was cancelled — perform cleanup that must not be cancelled:
-   *       await context.nonCancellableScope(async () => {
+   *       await Effect.runPromise(context.nonCancellableScope(async () => {
    *         await context.activities.releaseResources(args);
-   *       });
+   *       }));
    *       return { status: "cancelled" };
    *     }
-   *     // result.error instanceof WorkflowScopeError — domain failure
+   *     // result.left instanceof WorkflowScopeError — domain failure
    *     return { status: "failed" };
    *   }
    *
@@ -635,22 +614,22 @@ type WorkflowContext<
    */
   cancellableScope: <T>(
     fn: () => T | Promise<T>,
-  ) => ResultAsync<T, WorkflowCancelledError | WorkflowScopeError>;
+  ) => Effect.Effect<T, WorkflowCancelledError | WorkflowScopeError>;
 
   /**
    * Run `fn` inside a non-cancellable Temporal scope. Cancellation requests
    * from outside the scope are ignored for its duration — the idiomatic way
    * to perform cleanup work that must not be interrupted.
    *
-   * Returns the same `ResultAsync<...>` shape as
+   * Returns the same `Effect.Effect<T, E>` shape as
    * {@link WorkflowContext.cancellableScope} for symmetry; the
-   * `err(WorkflowCancelledError)` branch only triggers when cancellation is
+   * `WorkflowCancelledError` branch only triggers when cancellation is
    * raised from *inside* the scope, which is rare. Non-cancellation errors
-   * surface as `err(WorkflowScopeError)`.
+   * surface as `WorkflowScopeError`.
    */
   nonCancellableScope: <T>(
     fn: () => T | Promise<T>,
-  ) => ResultAsync<T, WorkflowCancelledError | WorkflowScopeError>;
+  ) => Effect.Effect<T, WorkflowCancelledError | WorkflowScopeError>;
 
   /**
    * Continue this workflow execution as a new run, optionally with a different

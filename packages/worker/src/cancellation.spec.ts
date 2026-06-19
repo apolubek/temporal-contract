@@ -4,13 +4,11 @@
  *
  * Mocks `@temporalio/workflow` so the helpers can be exercised outside a
  * real workflow context. Asserts that:
- * - successful resolution surfaces as `Result.Ok`,
- * - cancellation surfaces as `Result.Error(WorkflowCancelledError)`
+ * - successful resolution surfaces as Either.right,
+ * - cancellation surfaces as Either.left(WorkflowCancelledError)
  *   (matched via the mocked `isCancellation` predicate),
- * - non-cancellation errors surface as `Result.Error(WorkflowScopeError)`
- *   with the original error preserved on `cause` — closing the prior
- *   unhandled-rejection gap where `throw error` inside the helper became a
- *   raw `ResultAsync` rejection (`new ResultAsync(promise)` does not catch),
+ * - non-cancellation errors surface as Either.left(WorkflowScopeError)
+ *   with the original error preserved on `cause`,
  * - synchronous throws thrown before the first `await` of the work
  *   function are caught and routed through the same `WorkflowScopeError`
  *   channel rather than escaping as an unhandled rejection,
@@ -20,7 +18,7 @@
  * Closes #183.
  */
 import { describe, expect, it, vi } from "vitest";
-import { Schema } from "effect";
+import { Effect, Either, Schema } from "effect";
 import { defineContract, defineWorkflow } from "@temporal-contract/contract";
 
 const ss = Schema.standardSchemaV1;
@@ -43,124 +41,140 @@ const { cancellableScope, nonCancellableScope } = await import("./cancellation.j
 const { declareWorkflow } = await import("./workflow.js");
 const { WorkflowCancelledError, WorkflowScopeError } = await import("./errors.js");
 
+async function runEither<T, E>(effect: Effect.Effect<T, E>): Promise<Either.Either<T, E>> {
+  return Effect.runPromise(Effect.either(effect));
+}
+
 describe("cancellableScope", () => {
-  it("returns Result.Ok with the resolved value on success", async () => {
-    const result = await cancellableScope(async () => 42);
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toBe(42);
+  it("returns Either.right with the resolved value on success", async () => {
+    const result = await runEither(cancellableScope(async () => 42));
+    expect(Either.isRight(result)).toBe(true);
+    if (Either.isRight(result)) {
+      expect(result.right).toBe(42);
     }
   });
 
   it("routes the function through CancellationScope.cancellable", async () => {
     vi.mocked(CancellationScope.cancellable).mockClear();
-    await cancellableScope(async () => "ok");
+    await runEither(cancellableScope(async () => "ok"));
     expect(CancellationScope.cancellable).toHaveBeenCalledTimes(1);
   });
 
-  it("returns Result.Error(WorkflowCancelledError) when cancellation is raised", async () => {
-    const result = await cancellableScope(async () => {
-      throw new Error(CANCEL_MARKER);
-    });
-    expect(result.isErr()).toBe(true);
-    if (result.isErr()) {
-      expect(result.error).toBeInstanceOf(WorkflowCancelledError);
+  it("returns Either.left(WorkflowCancelledError) when cancellation is raised", async () => {
+    const result = await runEither(
+      cancellableScope(async () => {
+        throw new Error(CANCEL_MARKER);
+      }),
+    );
+    expect(Either.isLeft(result)).toBe(true);
+    if (Either.isLeft(result)) {
+      expect(result.left).toBeInstanceOf(WorkflowCancelledError);
       // Cause is preserved so debug tooling can see the underlying failure.
-      expect((result.error.cause as Error).message).toBe(CANCEL_MARKER);
+      expect((result.left.cause as Error).message).toBe(CANCEL_MARKER);
     }
   });
 
-  it("returns Result.Error(WorkflowScopeError) when a non-cancellation error is thrown", async () => {
+  it("returns Either.left(WorkflowScopeError) when a non-cancellation error is thrown", async () => {
     const original = new Error("activity exploded");
-    const result = await cancellableScope(async () => {
-      throw original;
-    });
-    expect(result.isErr()).toBe(true);
-    if (result.isErr()) {
-      expect(result.error).toBeInstanceOf(WorkflowScopeError);
-      expect(result.error).not.toBeInstanceOf(WorkflowCancelledError);
-      expect(result.error.cause).toBe(original);
+    const result = await runEither(
+      cancellableScope(async () => {
+        throw original;
+      }),
+    );
+    expect(Either.isLeft(result)).toBe(true);
+    if (Either.isLeft(result)) {
+      expect(result.left).toBeInstanceOf(WorkflowScopeError);
+      expect(result.left).not.toBeInstanceOf(WorkflowCancelledError);
+      expect(result.left.cause).toBe(original);
     }
   });
 
-  it("catches synchronous throws from the work body as Result.Error(WorkflowScopeError)", async () => {
+  it("catches synchronous throws from the work body as Either.left(WorkflowScopeError)", async () => {
     const original = new Error("sync explosion");
-    const result = await cancellableScope(() => {
-      throw original;
-    });
-    expect(result.isErr()).toBe(true);
-    if (result.isErr()) {
-      expect(result.error).toBeInstanceOf(WorkflowScopeError);
-      expect(result.error.cause).toBe(original);
+    const result = await runEither(
+      cancellableScope(() => {
+        throw original;
+      }),
+    );
+    expect(Either.isLeft(result)).toBe(true);
+    if (Either.isLeft(result)) {
+      expect(result.left).toBeInstanceOf(WorkflowScopeError);
+      expect(result.left.cause).toBe(original);
     }
   });
 });
 
 describe("nonCancellableScope", () => {
-  it("returns Result.Ok with the resolved value on success", async () => {
-    const result = await nonCancellableScope(async () => "released");
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toBe("released");
+  it("returns Either.right with the resolved value on success", async () => {
+    const result = await runEither(nonCancellableScope(async () => "released"));
+    expect(Either.isRight(result)).toBe(true);
+    if (Either.isRight(result)) {
+      expect(result.right).toBe("released");
     }
   });
 
   it("routes the function through CancellationScope.nonCancellable", async () => {
     vi.mocked(CancellationScope.nonCancellable).mockClear();
-    await nonCancellableScope(async () => undefined);
+    await runEither(nonCancellableScope(async () => undefined));
     expect(CancellationScope.nonCancellable).toHaveBeenCalledTimes(1);
   });
 
-  it("still folds an internally-raised cancellation into Result.Error", async () => {
-    const result = await nonCancellableScope(async () => {
-      throw new Error(CANCEL_MARKER);
-    });
-    expect(result.isErr()).toBe(true);
-    if (result.isErr()) {
-      expect(result.error).toBeInstanceOf(WorkflowCancelledError);
+  it("still folds an internally-raised cancellation into Either.left", async () => {
+    const result = await runEither(
+      nonCancellableScope(async () => {
+        throw new Error(CANCEL_MARKER);
+      }),
+    );
+    expect(Either.isLeft(result)).toBe(true);
+    if (Either.isLeft(result)) {
+      expect(result.left).toBeInstanceOf(WorkflowCancelledError);
     }
   });
 
-  it("returns Result.Error(WorkflowScopeError) when a non-cancellation error is thrown", async () => {
+  it("returns Either.left(WorkflowScopeError) when a non-cancellation error is thrown", async () => {
     const original = new Error("cleanup failure");
-    const result = await nonCancellableScope(async () => {
-      throw original;
-    });
-    expect(result.isErr()).toBe(true);
-    if (result.isErr()) {
-      expect(result.error).toBeInstanceOf(WorkflowScopeError);
-      expect(result.error).not.toBeInstanceOf(WorkflowCancelledError);
-      expect(result.error.cause).toBe(original);
+    const result = await runEither(
+      nonCancellableScope(async () => {
+        throw original;
+      }),
+    );
+    expect(Either.isLeft(result)).toBe(true);
+    if (Either.isLeft(result)) {
+      expect(result.left).toBeInstanceOf(WorkflowScopeError);
+      expect(result.left).not.toBeInstanceOf(WorkflowCancelledError);
+      expect(result.left.cause).toBe(original);
     }
   });
 
-  it("catches synchronous throws from the work body as Result.Error(WorkflowScopeError)", async () => {
+  it("catches synchronous throws from the work body as Either.left(WorkflowScopeError)", async () => {
     const original = new Error("sync cleanup explosion");
-    const result = await nonCancellableScope(() => {
-      throw original;
-    });
-    expect(result.isErr()).toBe(true);
-    if (result.isErr()) {
-      expect(result.error).toBeInstanceOf(WorkflowScopeError);
-      expect(result.error.cause).toBe(original);
+    const result = await runEither(
+      nonCancellableScope(() => {
+        throw original;
+      }),
+    );
+    expect(Either.isLeft(result)).toBe(true);
+    if (Either.isLeft(result)) {
+      expect(result.left).toBeInstanceOf(WorkflowScopeError);
+      expect(result.left.cause).toBe(original);
     }
   });
 });
 
 describe("scope helpers accept synchronous callbacks", () => {
-  it("cancellableScope wraps a sync return as Result.Ok", async () => {
-    const result = await cancellableScope(() => "sync-ok");
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toBe("sync-ok");
+  it("cancellableScope wraps a sync return as Either.right", async () => {
+    const result = await runEither(cancellableScope(() => "sync-ok"));
+    expect(Either.isRight(result)).toBe(true);
+    if (Either.isRight(result)) {
+      expect(result.right).toBe("sync-ok");
     }
   });
 
-  it("nonCancellableScope wraps a sync return as Result.Ok", async () => {
-    const result = await nonCancellableScope(() => 7);
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toBe(7);
+  it("nonCancellableScope wraps a sync return as Either.right", async () => {
+    const result = await runEither(nonCancellableScope(() => 7));
+    expect(Either.isRight(result)).toBe(true);
+    if (Either.isRight(result)) {
+      expect(result.right).toBe(7);
     }
   });
 });

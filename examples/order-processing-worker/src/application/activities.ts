@@ -1,17 +1,17 @@
-import { Effect } from "effect";
-import {
-  declareActivitiesHandler,
-  ApplicationFailure,
-  type ActivitiesHandler,
-} from "@temporal-contract/worker/activity";
 import { orderProcessingContract } from "@temporal-contract/sample-order-processing-contract";
 import {
-  sendNotificationUseCase,
-  processPaymentUseCase,
-  reserveInventoryUseCase,
-  releaseInventoryUseCase,
+  ApplicationFailure,
+  declareActivitiesHandler,
+  type ActivitiesHandler,
+} from "@temporal-contract/worker/activity";
+import { Effect } from "effect";
+import {
   createShipmentUseCase,
+  processPaymentUseCase,
   refundPaymentUseCase,
+  releaseInventoryUseCase,
+  reserveInventoryUseCase,
+  sendNotificationUseCase,
 } from "../dependencies.js";
 
 /**

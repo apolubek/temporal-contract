@@ -10,17 +10,13 @@ import {
   executeChild,
   startChild,
 } from "@temporalio/workflow";
-import { ResultAsync, type Result, ok, err } from "neverthrow";
+import { Effect, Either } from "effect";
 import {
   ChildWorkflowCancelledError,
   ChildWorkflowError,
   ChildWorkflowNotFoundError,
 } from "./errors.js";
-import {
-  classifyChildWorkflowError,
-  formatChildWorkflowValidationMessage,
-  makeResultAsync,
-} from "./internal.js";
+import { classifyChildWorkflowError, formatChildWorkflowValidationMessage } from "./internal.js";
 import type { ClientInferInput, ClientInferOutput, WorkerInferInput } from "./types.js";
 
 /**
@@ -36,13 +32,13 @@ export type TypedChildWorkflowOptions<
 };
 
 /**
- * Typed handle for a child workflow with neverthrow `ResultAsync` pattern.
+ * Typed handle for a child workflow with Effect pattern.
  */
 export type TypedChildWorkflowHandle<TWorkflow extends AnyWorkflowDefinition> = {
   /**
-   * Get child workflow result with `ResultAsync` pattern.
+   * Get child workflow result as an Effect.
    */
-  result: () => ResultAsync<
+  result: () => Effect.Effect<
     ClientInferOutput<TWorkflow>,
     ChildWorkflowError | ChildWorkflowCancelledError
   >;
@@ -57,16 +53,16 @@ async function validateChildWorkflowOutput<TChildWorkflow extends AnyWorkflowDef
   childDefinition: TChildWorkflow,
   result: unknown,
   childWorkflowName: string,
-): Promise<Result<ClientInferOutput<TChildWorkflow>, ChildWorkflowError>> {
+): Promise<Either.Either<ClientInferOutput<TChildWorkflow>, ChildWorkflowError>> {
   const outputResult = await childDefinition.output["~standard"].validate(result);
   if (outputResult.issues) {
-    return err(
+    return Either.left(
       new ChildWorkflowError(
         formatChildWorkflowValidationMessage(childWorkflowName, "output", outputResult.issues),
       ),
     );
   }
-  return ok(outputResult.value as ClientInferOutput<TChildWorkflow>);
+  return Either.right(outputResult.value as ClientInferOutput<TChildWorkflow>);
 }
 
 async function getAndValidateChildWorkflow<
@@ -77,7 +73,7 @@ async function getAndValidateChildWorkflow<
   childWorkflowName: TChildWorkflowName,
   args: unknown,
 ): Promise<
-  Result<
+  Either.Either<
     {
       definition: TChildContract["workflows"][TChildWorkflowName];
       validatedInput: WorkerInferInput<TChildContract["workflows"][TChildWorkflowName]>;
@@ -89,7 +85,7 @@ async function getAndValidateChildWorkflow<
   const childDefinition = childContract.workflows[childWorkflowName];
 
   if (!childDefinition) {
-    return err(
+    return Either.left(
       new ChildWorkflowNotFoundError(
         childWorkflowName,
         Object.keys(childContract.workflows) as string[],
@@ -99,7 +95,7 @@ async function getAndValidateChildWorkflow<
 
   const inputResult = await childDefinition.input["~standard"].validate(args);
   if (inputResult.issues) {
-    return err(
+    return Either.left(
       new ChildWorkflowError(
         formatChildWorkflowValidationMessage(childWorkflowName, "input", inputResult.issues),
       ),
@@ -110,7 +106,7 @@ async function getAndValidateChildWorkflow<
     TChildContract["workflows"][TChildWorkflowName]
   >;
 
-  return ok({
+  return Either.right({
     definition: childDefinition as TChildContract["workflows"][TChildWorkflowName],
     validatedInput,
     taskQueue: childContract.taskQueue,
@@ -125,28 +121,31 @@ function createTypedChildHandle<TChildWorkflow extends AnyWorkflowDefinition>(
 ): TypedChildWorkflowHandle<TChildWorkflow> {
   return {
     workflowId: handle.workflowId,
-    result: (): ResultAsync<
+    result: (): Effect.Effect<
       ClientInferOutput<TChildWorkflow>,
       ChildWorkflowError | ChildWorkflowCancelledError
     > => {
-      const work = async (): Promise<
-        Result<ClientInferOutput<TChildWorkflow>, ChildWorkflowError | ChildWorkflowCancelledError>
-      > => {
-        try {
-          const result = await handle.result();
-          return validateChildWorkflowOutput(childDefinition, result, childWorkflowName);
-        } catch (error) {
-          return err(classifyChildWorkflowError("result", error, childWorkflowName));
-        }
-      };
-      return makeResultAsync(
-        work,
-        (error) =>
-          new ChildWorkflowError(
-            `Child workflow execution failed: ${error instanceof Error ? error.message : String(error)}`,
-            error,
-          ),
-      );
+      return Effect.tryPromise({
+        try: async () => {
+          const raw = await handle.result();
+          const validated = await validateChildWorkflowOutput(
+            childDefinition,
+            raw,
+            childWorkflowName,
+          );
+          if (Either.isLeft(validated)) {
+            throw validated.left;
+          }
+          return validated.right;
+        },
+        catch: (error) => {
+          // Re-surface typed errors thrown from inside the try block as-is.
+          if (error instanceof ChildWorkflowError || error instanceof ChildWorkflowCancelledError) {
+            return error;
+          }
+          return classifyChildWorkflowError("result", error, childWorkflowName);
+        },
+      });
     },
   };
 }
@@ -158,27 +157,25 @@ export function createStartChildWorkflow<
   childContract: TChildContract,
   childWorkflowName: TChildWorkflowName,
   options: TypedChildWorkflowOptions<TChildContract, TChildWorkflowName>,
-): ResultAsync<
+): Effect.Effect<
   TypedChildWorkflowHandle<TChildContract["workflows"][TChildWorkflowName]>,
   ChildWorkflowError | ChildWorkflowCancelledError | ChildWorkflowNotFoundError
 > {
   type Ok = TypedChildWorkflowHandle<TChildContract["workflows"][TChildWorkflowName]>;
-  const work = async (): Promise<
-    Result<Ok, ChildWorkflowError | ChildWorkflowCancelledError | ChildWorkflowNotFoundError>
-  > => {
-    const validationResult = await getAndValidateChildWorkflow(
-      childContract,
-      childWorkflowName,
-      options.args,
-    );
+  return Effect.tryPromise({
+    try: async (): Promise<Ok> => {
+      const validationResult = await getAndValidateChildWorkflow(
+        childContract,
+        childWorkflowName,
+        options.args,
+      );
 
-    if (validationResult.isErr()) {
-      return err(validationResult.error);
-    }
+      if (Either.isLeft(validationResult)) {
+        throw validationResult.left;
+      }
 
-    const { definition: childDefinition, validatedInput, taskQueue } = validationResult.value;
+      const { definition: childDefinition, validatedInput, taskQueue } = validationResult.right;
 
-    try {
       const { args: _args, ...temporalOptions } = options;
       const handle = await startChild(childWorkflowName, {
         ...temporalOptions,
@@ -186,21 +183,19 @@ export function createStartChildWorkflow<
         args: [validatedInput],
       });
 
-      const typedHandle = createTypedChildHandle(handle, childDefinition, childWorkflowName) as Ok;
-
-      return ok(typedHandle);
-    } catch (error) {
-      return err(classifyChildWorkflowError("startChild", error, String(childWorkflowName)));
-    }
-  };
-  return makeResultAsync(
-    work,
-    (error) =>
-      new ChildWorkflowError(
-        `Failed to start child workflow: ${error instanceof Error ? error.message : String(error)}`,
-        error,
-      ),
-  );
+      return createTypedChildHandle(handle, childDefinition, childWorkflowName) as Ok;
+    },
+    catch: (error) => {
+      if (
+        error instanceof ChildWorkflowError ||
+        error instanceof ChildWorkflowCancelledError ||
+        error instanceof ChildWorkflowNotFoundError
+      ) {
+        return error;
+      }
+      return classifyChildWorkflowError("startChild", error, String(childWorkflowName));
+    },
+  });
 }
 
 export function createExecuteChildWorkflow<
@@ -210,27 +205,25 @@ export function createExecuteChildWorkflow<
   childContract: TChildContract,
   childWorkflowName: TChildWorkflowName,
   options: TypedChildWorkflowOptions<TChildContract, TChildWorkflowName>,
-): ResultAsync<
+): Effect.Effect<
   ClientInferOutput<TChildContract["workflows"][TChildWorkflowName]>,
   ChildWorkflowError | ChildWorkflowCancelledError | ChildWorkflowNotFoundError
 > {
   type Ok = ClientInferOutput<TChildContract["workflows"][TChildWorkflowName]>;
-  const work = async (): Promise<
-    Result<Ok, ChildWorkflowError | ChildWorkflowCancelledError | ChildWorkflowNotFoundError>
-  > => {
-    const validationResult = await getAndValidateChildWorkflow(
-      childContract,
-      childWorkflowName,
-      options.args,
-    );
+  return Effect.tryPromise({
+    try: async (): Promise<Ok> => {
+      const validationResult = await getAndValidateChildWorkflow(
+        childContract,
+        childWorkflowName,
+        options.args,
+      );
 
-    if (validationResult.isErr()) {
-      return err(validationResult.error);
-    }
+      if (Either.isLeft(validationResult)) {
+        throw validationResult.left;
+      }
 
-    const { definition: childDefinition, validatedInput, taskQueue } = validationResult.value;
+      const { definition: childDefinition, validatedInput, taskQueue } = validationResult.right;
 
-    try {
       const { args: _args, ...temporalOptions } = options;
       const result = await executeChild(childWorkflowName, {
         ...temporalOptions,
@@ -244,21 +237,21 @@ export function createExecuteChildWorkflow<
         childWorkflowName,
       );
 
-      if (outputValidationResult.isErr()) {
-        return err(outputValidationResult.error);
+      if (Either.isLeft(outputValidationResult)) {
+        throw outputValidationResult.left;
       }
 
-      return ok(outputValidationResult.value as Ok);
-    } catch (error) {
-      return err(classifyChildWorkflowError("executeChild", error, String(childWorkflowName)));
-    }
-  };
-  return makeResultAsync(
-    work,
-    (error) =>
-      new ChildWorkflowError(
-        `Failed to execute child workflow: ${error instanceof Error ? error.message : String(error)}`,
-        error,
-      ),
-  );
+      return outputValidationResult.right as Ok;
+    },
+    catch: (error) => {
+      if (
+        error instanceof ChildWorkflowError ||
+        error instanceof ChildWorkflowCancelledError ||
+        error instanceof ChildWorkflowNotFoundError
+      ) {
+        return error;
+      }
+      return classifyChildWorkflowError("executeChild", error, String(childWorkflowName));
+    },
+  });
 }

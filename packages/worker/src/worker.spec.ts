@@ -48,12 +48,14 @@ describe("Worker Entry Point", () => {
       });
 
       // THEN
-      expect(Worker.create).toHaveBeenCalledWith({
-        connection: mockConnection,
-        taskQueue: "test-queue",
-        workflowsPath: "/path/to/workflows",
-        activities: {},
-      });
+      expect(Worker.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          connection: mockConnection,
+          taskQueue: "test-queue",
+          workflowsPath: "/path/to/workflows",
+          activities: {},
+        }),
+      );
       expect(worker).toBe(mockWorker);
     });
 
@@ -83,12 +85,14 @@ describe("Worker Entry Point", () => {
       });
 
       // THEN
-      expect(Worker.create).toHaveBeenCalledWith({
-        connection: existingConnection,
-        taskQueue: "my-queue",
-        workflowsPath: "/path/to/workflows",
-        activities: {},
-      });
+      expect(Worker.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          connection: existingConnection,
+          taskQueue: "my-queue",
+          workflowsPath: "/path/to/workflows",
+          activities: {},
+        }),
+      );
       expect(worker).toBe(mockWorker);
     });
 
@@ -119,13 +123,15 @@ describe("Worker Entry Point", () => {
       });
 
       // THEN
-      expect(Worker.create).toHaveBeenCalledWith({
-        connection: mockConnection,
-        taskQueue: "test-queue",
-        workflowsPath: "/path/to/workflows",
-        activities: {},
-        namespace: "custom-namespace",
-      });
+      expect(Worker.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          connection: mockConnection,
+          taskQueue: "test-queue",
+          workflowsPath: "/path/to/workflows",
+          activities: {},
+          namespace: "custom-namespace",
+        }),
+      );
     });
   });
 

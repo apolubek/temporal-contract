@@ -3,6 +3,9 @@ import { ContractDefinition } from "@temporal-contract/contract";
 import { Worker, WorkerOptions } from "@temporalio/worker";
 import { fileURLToPath } from "node:url";
 import type { ActivitiesHandler } from "./activity.js";
+import { EffectSandboxPlugin } from "./effect-sandbox-plugin.js";
+
+export { EffectSandboxPlugin } from "./effect-sandbox-plugin.js";
 
 /**
  * Options for creating a Temporal worker
@@ -53,13 +56,30 @@ export type CreateWorkerOptions<TContract extends ContractDefinition> = Omit<
 export async function createWorker<TContract extends ContractDefinition>(
   options: CreateWorkerOptions<TContract>,
 ): Promise<Worker> {
-  const { contract, activities, ...workerOptions } = options;
+  const { contract, activities, bundlerOptions, ...workerOptions } = options;
 
-  // Create the worker with contract's task queue
+  // Compose webpack hooks: append EffectSandboxPlugin (rewrites
+  // `Error.stackTraceLimit` assignments in the bundled workflow JS so the
+  // Temporal sandbox doesn't reject Effect's module-init at load) after any
+  // caller-supplied hook. Effect's runtime mutates `Error.stackTraceLimit`,
+  // which the sandbox freezes; this plugin makes the assignment a no-op
+  // inside the sandbox without altering Effect's source.
+  const userWebpackHook = bundlerOptions?.webpackConfigHook;
+  const mergedBundlerOptions = {
+    ...bundlerOptions,
+    webpackConfigHook: (config: Parameters<NonNullable<typeof userWebpackHook>>[0]) => {
+      const next = userWebpackHook ? userWebpackHook(config) : config;
+      next.plugins = next.plugins ?? [];
+      next.plugins.push(new EffectSandboxPlugin());
+      return next;
+    },
+  };
+
   return await Worker.create({
     ...workerOptions,
     activities,
     taskQueue: contract.taskQueue,
+    bundlerOptions: mergedBundlerOptions,
   });
 }
 
