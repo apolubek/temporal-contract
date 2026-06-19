@@ -82,6 +82,7 @@
     "@temporalio/workflow": "catalog:",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
+    "effect": "catalog:",
     "neverthrow": "catalog:",
     "tsdown": "catalog:",
     "typedoc": "catalog:",
@@ -94,6 +95,7 @@
     "@temporalio/common": "^1",
     "@temporalio/worker": "^1",
     "@temporalio/workflow": "^1",
+    "effect": "^3",
     "neverthrow": "^8"
   },
   "engines": {

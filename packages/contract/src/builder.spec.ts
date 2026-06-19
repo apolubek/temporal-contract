@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { defineContract } from "./builder.js";
-import { z } from "zod";
+import { Schema } from "effect";
+
+// Wrap Effect schemas to satisfy StandardSchemaV1 (adds `~standard` property).
+const ss = Schema.standardSchemaV1;
 
 describe("Contract Builder", () => {
   describe("defineContract", () => {
@@ -9,8 +12,8 @@ describe("Contract Builder", () => {
         taskQueue: "test-queue",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ status: z.string() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ status: Schema.String })),
           },
         },
       });
@@ -20,8 +23,8 @@ describe("Contract Builder", () => {
           taskQueue: "test-queue",
           workflows: expect.objectContaining({
             processOrder: expect.objectContaining({
-              input: expect.any(Object),
-              output: expect.any(Object),
+              input: expect.anything(),
+              output: expect.anything(),
             }),
           }),
         }),
@@ -33,14 +36,16 @@ describe("Contract Builder", () => {
         taskQueue: "test-queue",
         workflows: {
           simpleWorkflow: {
-            input: z.object({ value: z.string() }),
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.Struct({ value: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
         },
         activities: {
           sendEmail: {
-            input: z.object({ to: z.string(), subject: z.string(), body: z.string() }),
-            output: z.object({ sent: z.boolean() }),
+            input: ss(
+              Schema.Struct({ to: Schema.String, subject: Schema.String, body: Schema.String }),
+            ),
+            output: ss(Schema.Struct({ sent: Schema.Boolean })),
           },
         },
       });
@@ -49,8 +54,8 @@ describe("Contract Builder", () => {
         expect.objectContaining({
           activities: expect.objectContaining({
             sendEmail: expect.objectContaining({
-              input: expect.any(Object),
-              output: expect.any(Object),
+              input: expect.anything(),
+              output: expect.anything(),
             }),
           }),
         }),
@@ -62,16 +67,16 @@ describe("Contract Builder", () => {
         taskQueue: "test-queue",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ status: z.string() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ status: Schema.String })),
             activities: {
               validateInventory: {
-                input: z.object({ orderId: z.string() }),
-                output: z.object({ available: z.boolean() }),
+                input: ss(Schema.Struct({ orderId: Schema.String })),
+                output: ss(Schema.Struct({ available: Schema.Boolean })),
               },
               processPayment: {
-                input: z.object({ amount: z.number() }),
-                output: z.object({ transactionId: z.string() }),
+                input: ss(Schema.Struct({ amount: Schema.Number })),
+                output: ss(Schema.Struct({ transactionId: Schema.String })),
               },
             },
           },
@@ -84,12 +89,12 @@ describe("Contract Builder", () => {
             processOrder: expect.objectContaining({
               activities: expect.objectContaining({
                 validateInventory: expect.objectContaining({
-                  input: expect.any(Object),
-                  output: expect.any(Object),
+                  input: expect.anything(),
+                  output: expect.anything(),
                 }),
                 processPayment: expect.objectContaining({
-                  input: expect.any(Object),
-                  output: expect.any(Object),
+                  input: expect.anything(),
+                  output: expect.anything(),
                 }),
               }),
             }),
@@ -103,14 +108,14 @@ describe("Contract Builder", () => {
         taskQueue: "test-queue",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ status: z.string() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ status: Schema.String })),
             signals: {
               cancel: {
-                input: z.object({ reason: z.string() }),
+                input: ss(Schema.Struct({ reason: Schema.String })),
               },
               addItem: {
-                input: z.object({ itemId: z.string(), quantity: z.number() }),
+                input: ss(Schema.Struct({ itemId: Schema.String, quantity: Schema.Number })),
               },
             },
           },
@@ -123,10 +128,10 @@ describe("Contract Builder", () => {
             processOrder: expect.objectContaining({
               signals: expect.objectContaining({
                 cancel: expect.objectContaining({
-                  input: expect.any(Object),
+                  input: expect.anything(),
                 }),
                 addItem: expect.objectContaining({
-                  input: expect.any(Object),
+                  input: expect.anything(),
                 }),
               }),
             }),
@@ -140,16 +145,16 @@ describe("Contract Builder", () => {
         taskQueue: "test-queue",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ status: z.string() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ status: Schema.String })),
             queries: {
               getStatus: {
-                input: z.object({}),
-                output: z.object({ status: z.string(), progress: z.number() }),
+                input: ss(Schema.Struct({})),
+                output: ss(Schema.Struct({ status: Schema.String, progress: Schema.Number })),
               },
               getTotal: {
-                input: z.object({}),
-                output: z.object({ amount: z.number() }),
+                input: ss(Schema.Struct({})),
+                output: ss(Schema.Struct({ amount: Schema.Number })),
               },
             },
           },
@@ -162,12 +167,12 @@ describe("Contract Builder", () => {
             processOrder: expect.objectContaining({
               queries: expect.objectContaining({
                 getStatus: expect.objectContaining({
-                  input: expect.any(Object),
-                  output: expect.any(Object),
+                  input: expect.anything(),
+                  output: expect.anything(),
                 }),
                 getTotal: expect.objectContaining({
-                  input: expect.any(Object),
-                  output: expect.any(Object),
+                  input: expect.anything(),
+                  output: expect.anything(),
                 }),
               }),
             }),
@@ -181,16 +186,16 @@ describe("Contract Builder", () => {
         taskQueue: "test-queue",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ status: z.string() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ status: Schema.String })),
             updates: {
               updateDiscount: {
-                input: z.object({ percentage: z.number() }),
-                output: z.object({ newTotal: z.number() }),
+                input: ss(Schema.Struct({ percentage: Schema.Number })),
+                output: ss(Schema.Struct({ newTotal: Schema.Number })),
               },
               updateShippingAddress: {
-                input: z.object({ address: z.string() }),
-                output: z.object({ updated: z.boolean() }),
+                input: ss(Schema.Struct({ address: Schema.String })),
+                output: ss(Schema.Struct({ updated: Schema.Boolean })),
               },
             },
           },
@@ -203,12 +208,12 @@ describe("Contract Builder", () => {
             processOrder: expect.objectContaining({
               updates: expect.objectContaining({
                 updateDiscount: expect.objectContaining({
-                  input: expect.any(Object),
-                  output: expect.any(Object),
+                  input: expect.anything(),
+                  output: expect.anything(),
                 }),
                 updateShippingAddress: expect.objectContaining({
-                  input: expect.any(Object),
-                  output: expect.any(Object),
+                  input: expect.anything(),
+                  output: expect.anything(),
                 }),
               }),
             }),
@@ -222,16 +227,16 @@ describe("Contract Builder", () => {
         taskQueue: "test-queue",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ status: z.string() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ status: Schema.String })),
           },
           cancelOrder: {
-            input: z.object({ orderId: z.string(), reason: z.string() }),
-            output: z.object({ cancelled: z.boolean() }),
+            input: ss(Schema.Struct({ orderId: Schema.String, reason: Schema.String })),
+            output: ss(Schema.Struct({ cancelled: Schema.Boolean })),
           },
           refundOrder: {
-            input: z.object({ orderId: z.string(), amount: z.number() }),
-            output: z.object({ refunded: z.boolean(), transactionId: z.string() }),
+            input: ss(Schema.Struct({ orderId: Schema.String, amount: Schema.Number })),
+            output: ss(Schema.Struct({ refunded: Schema.Boolean, transactionId: Schema.String })),
           },
         },
       });
@@ -239,9 +244,9 @@ describe("Contract Builder", () => {
       expect(contract).toEqual(
         expect.objectContaining({
           workflows: expect.objectContaining({
-            processOrder: expect.any(Object),
-            cancelOrder: expect.any(Object),
-            refundOrder: expect.any(Object),
+            processOrder: expect.anything(),
+            cancelOrder: expect.anything(),
+            refundOrder: expect.anything(),
           }),
         }),
       );
@@ -252,27 +257,29 @@ describe("Contract Builder", () => {
         taskQueue: "test-queue",
         workflows: {
           simpleWorkflow: {
-            input: z.string(), // Single primitive
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.String),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
           complexWorkflow: {
-            input: z.object({
-              // Object with multiple properties
-              orderId: z.string(),
-              customerId: z.string(),
-              amount: z.number(),
-            }),
-            output: z.object({ success: z.boolean() }),
-          },
-          arrayWorkflow: {
-            input: z.array(
-              z.object({
-                // Array of objects
-                id: z.string(),
-                value: z.number(),
+            input: ss(
+              Schema.Struct({
+                orderId: Schema.String,
+                customerId: Schema.String,
+                amount: Schema.Number,
               }),
             ),
-            output: z.object({ processed: z.number() }),
+            output: ss(Schema.Struct({ success: Schema.Boolean })),
+          },
+          arrayWorkflow: {
+            input: ss(
+              Schema.Array(
+                Schema.Struct({
+                  id: Schema.String,
+                  value: Schema.Number,
+                }),
+              ),
+            ),
+            output: ss(Schema.Struct({ processed: Schema.Number })),
           },
         },
       });
@@ -293,8 +300,8 @@ describe("Contract Builder", () => {
         taskQueue: "my-queue",
         workflows: {
           myWorkflow: {
-            input: z.object({ id: z.string() }),
-            output: z.object({ success: z.boolean() }),
+            input: ss(Schema.Struct({ id: Schema.String })),
+            output: ss(Schema.Struct({ success: Schema.Boolean })),
           },
         },
       });
@@ -314,8 +321,8 @@ describe("Contract Builder", () => {
           taskQueue: "",
           workflows: {
             test: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
         }),
@@ -328,8 +335,8 @@ describe("Contract Builder", () => {
           taskQueue: "   ",
           workflows: {
             test: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
         }),
@@ -351,8 +358,8 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             "invalid-name": {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
         }),
@@ -365,14 +372,14 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             test: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
           activities: {
             "send-email": {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
         }),
@@ -385,20 +392,20 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             processOrder: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               activities: {
                 sendEmail: {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
             },
           },
           activities: {
             sendEmail: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
         }),
@@ -413,22 +420,22 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             processOrder: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               activities: {
                 charge: {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
             },
             processRefund: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               activities: {
                 charge: {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
             },
@@ -440,29 +447,27 @@ describe("Contract Builder", () => {
     });
 
     it("should not misclassify a workflow named 'global' as the global activity scope", () => {
-      // A workflow can legally be named "global" — the collision detector must
-      // not confuse it with the global activity scope sentinel.
       expect(() =>
         defineContract({
           taskQueue: "test",
           workflows: {
             global: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               activities: {
                 send: {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
             },
             other: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               activities: {
                 send: {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
             },
@@ -479,11 +484,11 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             test: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               signals: {
                 "cancel-order": {
-                  input: z.object({}),
+                  input: ss(Schema.Struct({})),
                 },
               },
             },
@@ -498,12 +503,12 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             test: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               queries: {
                 "get-status": {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
             },
@@ -518,12 +523,12 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             test: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               updates: {
                 "update-amount": {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
             },
@@ -538,29 +543,29 @@ describe("Contract Builder", () => {
           taskQueue: "test-queue",
           workflows: {
             processOrder: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               activities: {
                 sendEmail: {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
               signals: {
                 cancelOrder: {
-                  input: z.object({}),
+                  input: ss(Schema.Struct({})),
                 },
               },
               queries: {
                 getStatus: {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
               updates: {
                 updateAmount: {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
             },
@@ -575,22 +580,22 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             process_order: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
             $process: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
           activities: {
             send_email: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
             $send: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
         }),
@@ -604,8 +609,8 @@ describe("Contract Builder", () => {
         taskQueue: "test",
         workflows: {
           empty: {
-            input: z.object({}),
-            output: z.object({}),
+            input: ss(Schema.Struct({})),
+            output: ss(Schema.Struct({})),
           },
         },
       });
@@ -613,8 +618,8 @@ describe("Contract Builder", () => {
         expect.objectContaining({
           workflows: expect.objectContaining({
             empty: expect.objectContaining({
-              input: expect.any(Object),
-              output: expect.any(Object),
+              input: expect.anything(),
+              output: expect.anything(),
             }),
           }),
         }),
@@ -626,8 +631,8 @@ describe("Contract Builder", () => {
         taskQueue: "test",
         workflows: {
           noInput: {
-            input: z.void(),
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.Void),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
         },
       });
@@ -635,8 +640,8 @@ describe("Contract Builder", () => {
         expect.objectContaining({
           workflows: expect.objectContaining({
             noInput: expect.objectContaining({
-              input: expect.any(Object),
-              output: expect.any(Object),
+              input: expect.anything(),
+              output: expect.anything(),
             }),
           }),
         }),
@@ -648,8 +653,8 @@ describe("Contract Builder", () => {
         taskQueue: "test",
         workflows: {
           simple: {
-            input: z.string(),
-            output: z.string(),
+            input: ss(Schema.String),
+            output: ss(Schema.String),
           },
         },
       });
@@ -668,12 +673,12 @@ describe("Contract Builder", () => {
         taskQueue: "test",
         workflows: {
           test: {
-            input: z.object({}),
-            output: z.object({}),
+            input: ss(Schema.Struct({})),
+            output: ss(Schema.Struct({})),
           },
         },
       });
-      expect(contract).toEqual(expect.objectContaining({ workflows: expect.any(Object) }));
+      expect(contract).toEqual(expect.objectContaining({ workflows: expect.anything() }));
       expect("activities" in contract).toBe(false);
     });
 
@@ -684,7 +689,7 @@ describe("Contract Builder", () => {
           workflows: {
             // @ts-expect-error - Testing validation with missing input
             test: {
-              output: z.object({}),
+              output: ss(Schema.Struct({})),
             },
           },
         }),
@@ -698,7 +703,7 @@ describe("Contract Builder", () => {
           workflows: {
             // @ts-expect-error - Testing validation with missing output
             test: {
-              input: z.object({}),
+              input: ss(Schema.Struct({})),
             },
           },
         }),
@@ -711,14 +716,14 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             test: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
           activities: {
             // @ts-expect-error - Testing validation with missing input
             test: {
-              output: z.object({}),
+              output: ss(Schema.Struct({})),
             },
           },
         }),
@@ -731,14 +736,14 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             test: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
             },
           },
           activities: {
             // @ts-expect-error - Testing validation with missing output
             test: {
-              input: z.object({}),
+              input: ss(Schema.Struct({})),
             },
           },
         }),
@@ -751,12 +756,12 @@ describe("Contract Builder", () => {
           taskQueue: "test",
           workflows: {
             test: {
-              input: z.object({}),
-              output: z.object({}),
+              input: ss(Schema.Struct({})),
+              output: ss(Schema.Struct({})),
               activities: {
                 "invalid-name": {
-                  input: z.object({}),
-                  output: z.object({}),
+                  input: ss(Schema.Struct({})),
+                  output: ss(Schema.Struct({})),
                 },
               },
             },
@@ -765,7 +770,7 @@ describe("Contract Builder", () => {
       ).toThrow("must be a valid JavaScript identifier");
     });
 
-    it("should throw when input is not a Zod schema", () => {
+    it("should throw when input is not a Standard Schema", () => {
       expect(() =>
         defineContract({
           taskQueue: "test",
@@ -773,20 +778,20 @@ describe("Contract Builder", () => {
             test: {
               // @ts-expect-error - Testing validation with invalid input type
               input: "not a schema",
-              output: z.object({}),
+              output: ss(Schema.Struct({})),
             },
           },
         }),
       ).toThrow("Contract validation failed");
     });
 
-    it("should throw when output is not a Zod schema", () => {
+    it("should throw when output is not a Standard Schema", () => {
       expect(() =>
         defineContract({
           taskQueue: "test",
           workflows: {
             test: {
-              input: z.object({}),
+              input: ss(Schema.Struct({})),
               // @ts-expect-error - Testing validation with invalid output type
               output: { invalid: true },
             },
@@ -819,8 +824,8 @@ describe("Contract Builder", () => {
       expect(contract).toEqual(
         expect.objectContaining({
           taskQueue: "test-queue",
-          workflows: expect.objectContaining({ processOrder: expect.any(Object) }),
-          activities: expect.objectContaining({ sendEmail: expect.any(Object) }),
+          workflows: expect.objectContaining({ processOrder: expect.anything() }),
+          activities: expect.objectContaining({ sendEmail: expect.anything() }),
         }),
       );
 
@@ -852,8 +857,8 @@ describe("Contract Builder", () => {
       expect(contract).toEqual(
         expect.objectContaining({
           taskQueue: "test-queue",
-          workflows: expect.objectContaining({ processOrder: expect.any(Object) }),
-          activities: expect.objectContaining({ validatePayment: expect.any(Object) }),
+          workflows: expect.objectContaining({ processOrder: expect.anything() }),
+          activities: expect.objectContaining({ validatePayment: expect.anything() }),
         }),
       );
 
@@ -863,6 +868,31 @@ describe("Contract Builder", () => {
       expect(contract.workflows.processOrder.input["~standard"].vendor).toBe("arktype");
     });
 
+    it("should work with Effect schemas (via standardSchemaV1 wrapper)", async () => {
+      const contract = defineContract({
+        taskQueue: "test-queue",
+        workflows: {
+          processEffect: {
+            input: ss(Schema.Struct({ id: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
+          },
+        },
+      });
+
+      expect(contract).toEqual(
+        expect.objectContaining({
+          workflows: expect.objectContaining({
+            processEffect: expect.anything(),
+          }),
+        }),
+      );
+
+      // Verify Standard Schema properties exist on wrapped Effect schemas
+      expect(contract.workflows.processEffect.input["~standard"]).toBeDefined();
+      expect(contract.workflows.processEffect.input["~standard"].version).toBe(1);
+      expect(contract.workflows.processEffect.input["~standard"].vendor).toBe("effect");
+    });
+
     it("should work with mixed validation libraries", async () => {
       const v = await import("valibot");
       const { type } = await import("arktype");
@@ -870,9 +900,9 @@ describe("Contract Builder", () => {
       const contract = defineContract({
         taskQueue: "test-queue",
         workflows: {
-          processZod: {
-            input: z.object({ id: z.string() }),
-            output: z.object({ result: z.string() }),
+          processEffect: {
+            input: ss(Schema.Struct({ id: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
           processValibot: {
             input: v.object({ id: v.string() }),
@@ -888,15 +918,15 @@ describe("Contract Builder", () => {
       expect(contract).toEqual(
         expect.objectContaining({
           workflows: expect.objectContaining({
-            processZod: expect.any(Object),
-            processValibot: expect.any(Object),
-            processArkType: expect.any(Object),
+            processEffect: expect.anything(),
+            processValibot: expect.anything(),
+            processArkType: expect.anything(),
           }),
         }),
       );
 
       // Verify each has correct vendor
-      expect(contract.workflows.processZod.input["~standard"].vendor).toBe("zod");
+      expect(contract.workflows.processEffect.input["~standard"].vendor).toBe("effect");
       expect(contract.workflows.processValibot.input["~standard"].vendor).toBe("valibot");
       expect(contract.workflows.processArkType.input["~standard"].vendor).toBe("arktype");
     });

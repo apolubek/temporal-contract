@@ -1,5 +1,5 @@
 import { defineContract } from "@temporal-contract/contract";
-import { z } from "zod";
+import { Schema } from "effect";
 import {
   OrderSchema,
   OrderItemSchema,
@@ -8,6 +8,12 @@ import {
   ShippingResultSchema,
   OrderResultSchema,
 } from "./schemas.js";
+
+// `Schema.standardSchemaV1(s)` attaches `~standard` (version, vendor, types)
+// so the contract builder's `isStandardSchema` guard passes, and so that
+// `StandardSchemaV1.InferOutput<typeof s>` resolves to the correct TS type
+// instead of `unknown`.
+const ss = Schema.standardSchemaV1;
 
 /**
  * Order Processing Contract
@@ -35,8 +41,14 @@ export const orderProcessingContract = defineContract({
      * Send a notification to a customer
      */
     sendNotification: {
-      input: z.object({ customerId: z.string(), subject: z.string(), message: z.string() }),
-      output: z.void(),
+      input: ss(
+        Schema.Struct({
+          customerId: Schema.String,
+          subject: Schema.String,
+          message: Schema.String,
+        }),
+      ),
+      output: ss(Schema.Void),
     },
   },
 
@@ -48,8 +60,8 @@ export const orderProcessingContract = defineContract({
      * Process an order from payment to shipping
      */
     processOrder: {
-      input: OrderSchema,
-      output: OrderResultSchema,
+      input: ss(OrderSchema),
+      output: ss(OrderResultSchema),
 
       /**
        * Activities specific to the processOrder workflow
@@ -59,40 +71,40 @@ export const orderProcessingContract = defineContract({
          * Process payment for the order
          */
         processPayment: {
-          input: z.object({ customerId: z.string(), amount: z.number() }),
-          output: PaymentResultSchema,
+          input: ss(Schema.Struct({ customerId: Schema.String, amount: Schema.Number })),
+          output: ss(PaymentResultSchema),
         },
 
         /**
          * Reserve inventory for the order items
          */
         reserveInventory: {
-          input: z.array(OrderItemSchema),
-          output: InventoryReservationSchema,
+          input: ss(Schema.Array(OrderItemSchema)),
+          output: ss(InventoryReservationSchema),
         },
 
         /**
          * Release reserved inventory
          */
         releaseInventory: {
-          input: z.string(),
-          output: z.void(),
+          input: ss(Schema.String),
+          output: ss(Schema.Void),
         },
 
         /**
          * Create a shipment for the order
          */
         createShipment: {
-          input: z.object({ orderId: z.string(), customerId: z.string() }),
-          output: ShippingResultSchema,
+          input: ss(Schema.Struct({ orderId: Schema.String, customerId: Schema.String })),
+          output: ss(ShippingResultSchema),
         },
 
         /**
          * Refund a payment (used in case of errors)
          */
         refundPayment: {
-          input: z.string(),
-          output: z.void(),
+          input: ss(Schema.String),
+          output: ss(Schema.Void),
         },
       },
     },

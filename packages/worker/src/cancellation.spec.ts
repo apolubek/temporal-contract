@@ -20,8 +20,10 @@
  * Closes #183.
  */
 import { describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import { defineContract, defineWorkflow } from "@temporal-contract/contract";
+
+const ss = Schema.standardSchemaV1;
 
 const CANCEL_MARKER = "__CANCEL__";
 
@@ -69,10 +71,6 @@ describe("cancellableScope", () => {
   });
 
   it("returns Result.Error(WorkflowScopeError) when a non-cancellation error is thrown", async () => {
-    // Previously these errors were re-thrown out of the helper, becoming a
-    // ResultAsync rejection that escaped neverthrow's railway as an unhandled
-    // rejection. The helper now routes them through the typed err(...) channel
-    // alongside WorkflowCancelledError so result.match(...) is exhaustive.
     const original = new Error("activity exploded");
     const result = await cancellableScope(async () => {
       throw original;
@@ -81,15 +79,11 @@ describe("cancellableScope", () => {
     if (result.isErr()) {
       expect(result.error).toBeInstanceOf(WorkflowScopeError);
       expect(result.error).not.toBeInstanceOf(WorkflowCancelledError);
-      // Original error preserved on `cause` so callers can introspect it.
       expect(result.error.cause).toBe(original);
     }
   });
 
   it("catches synchronous throws from the work body as Result.Error(WorkflowScopeError)", async () => {
-    // The wrapper's safety net: if `fn` throws *before* its first await,
-    // `new ResultAsync(work())` would surface that as an unhandled rejection.
-    // makeResultAsync's catch funnels it back into the typed err(...) channel.
     const original = new Error("sync explosion");
     const result = await cancellableScope(() => {
       throw original;
@@ -97,8 +91,6 @@ describe("cancellableScope", () => {
     expect(result.isErr()).toBe(true);
     if (result.isErr()) {
       expect(result.error).toBeInstanceOf(WorkflowScopeError);
-      // The CancellationScope mock awaits fn(), so the throw is caught inside
-      // the inner try/catch and lands here with the original error on `cause`.
       expect(result.error.cause).toBe(original);
     }
   });
@@ -120,9 +112,6 @@ describe("nonCancellableScope", () => {
   });
 
   it("still folds an internally-raised cancellation into Result.Error", async () => {
-    // The whole point of nonCancellable is that *outside* cancels are ignored,
-    // but a CancelledFailure raised by code inside the scope should still
-    // surface explicitly rather than as a thrown error.
     const result = await nonCancellableScope(async () => {
       throw new Error(CANCEL_MARKER);
     });
@@ -159,9 +148,6 @@ describe("nonCancellableScope", () => {
 });
 
 describe("scope helpers accept synchronous callbacks", () => {
-  // The implementation `await`s the callback result, so a non-Promise return
-  // is valid at runtime. The public type was widened to `() => T | Promise<T>`
-  // so workflows mutating purely-local state don't have to write `async () =>`.
   it("cancellableScope wraps a sync return as Result.Ok", async () => {
     const result = await cancellableScope(() => "sync-ok");
     expect(result.isOk()).toBe(true);
@@ -180,15 +166,12 @@ describe("scope helpers accept synchronous callbacks", () => {
 });
 
 describe("declareWorkflow context wiring", () => {
-  // Regression guard: a refactor that drops the cancellation helpers off the
-  // constructed `context` would still leave the helper unit tests above green
-  // while breaking the public workflow API. This asserts the wiring directly.
   const wiringContract = defineContract({
     taskQueue: "wiring-q",
     workflows: {
       probe: defineWorkflow({
-        input: z.object({ x: z.string() }),
-        output: z.object({ ok: z.boolean() }),
+        input: ss(Schema.Struct({ x: Schema.String })),
+        output: ss(Schema.Struct({ ok: Schema.Boolean })),
       }),
     },
   });
@@ -212,8 +195,6 @@ describe("declareWorkflow context wiring", () => {
       cancellableScope?: typeof cancellableScope;
       nonCancellableScope?: typeof nonCancellableScope;
     };
-    // Identity check — the helpers in the context are exactly the exports
-    // from `cancellation.ts`, not lookalike wrappers built per-execution.
     expect(ctx.cancellableScope).toBe(cancellableScope);
     expect(ctx.nonCancellableScope).toBe(nonCancellableScope);
   });

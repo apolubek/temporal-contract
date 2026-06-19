@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ResultAsync, okAsync, errAsync } from "neverthrow";
-import { z } from "zod";
+import { Effect, Schema } from "effect";
 import {
   ActivityDefinitionNotFoundError,
   ActivityInputValidationError,
@@ -9,22 +8,26 @@ import {
 import type { ContractDefinition } from "@temporal-contract/contract";
 import { ApplicationFailure, declareActivitiesHandler } from "./activity.js";
 
-describe("Worker neverthrow Package", () => {
+const ss = Schema.standardSchemaV1;
+
+describe("Worker Effect Package", () => {
   describe("declareActivitiesHandler", () => {
-    it("should create an activities handler with Result pattern", () => {
+    it("should create an activities handler with Effect pattern", () => {
       // GIVEN
       const contract = {
         taskQueue: "test-queue",
         workflows: {
           testWorkflow: {
-            input: z.object({ value: z.string() }),
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.Struct({ value: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
         },
         activities: {
           sendEmail: {
-            input: z.object({ to: z.string(), subject: z.string(), body: z.string() }),
-            output: z.object({ sent: z.boolean() }),
+            input: ss(
+              Schema.Struct({ to: Schema.String, subject: Schema.String, body: Schema.String }),
+            ),
+            output: ss(Schema.Struct({ sent: Schema.Boolean })),
           },
         },
       } satisfies ContractDefinition;
@@ -34,7 +37,7 @@ describe("Worker neverthrow Package", () => {
         contract,
         activities: {
           testWorkflow: {},
-          sendEmail: () => okAsync({ sent: true }),
+          sendEmail: () => Effect.succeed({ sent: true }),
         },
       });
 
@@ -46,15 +49,15 @@ describe("Worker neverthrow Package", () => {
       );
     });
 
-    it("should validate activity input with Zod", async () => {
+    it("should validate activity input with Effect schema", async () => {
       // GIVEN
       const contract = {
         taskQueue: "test-queue",
         workflows: {},
         activities: {
           processPayment: {
-            input: z.object({ amount: z.number(), currency: z.string() }),
-            output: z.object({ transactionId: z.string() }),
+            input: ss(Schema.Struct({ amount: Schema.Number, currency: Schema.String })),
+            output: ss(Schema.Struct({ transactionId: Schema.String })),
           },
         },
       } satisfies ContractDefinition;
@@ -62,7 +65,7 @@ describe("Worker neverthrow Package", () => {
       const activities = declareActivitiesHandler({
         contract,
         activities: {
-          processPayment: (args) => okAsync({ transactionId: `tx-${args.amount}` }),
+          processPayment: (args) => Effect.succeed({ transactionId: `tx-${args.amount}` }),
         },
       });
 
@@ -80,15 +83,15 @@ describe("Worker neverthrow Package", () => {
       ).rejects.toThrow();
     });
 
-    it("should validate activity output with Zod", async () => {
+    it("should validate activity output with Effect schema", async () => {
       // GIVEN
       const contract = {
         taskQueue: "test-queue",
         workflows: {},
         activities: {
           fetchData: {
-            input: z.object({ id: z.string() }),
-            output: z.object({ data: z.string(), timestamp: z.number() }),
+            input: ss(Schema.Struct({ id: Schema.String })),
+            output: ss(Schema.Struct({ data: Schema.String, timestamp: Schema.Number })),
           },
         },
       } satisfies ContractDefinition;
@@ -96,7 +99,7 @@ describe("Worker neverthrow Package", () => {
       const activities = declareActivitiesHandler({
         contract,
         activities: {
-          fetchData: (args) => okAsync({ data: `data-${args.id}`, timestamp: 123 }),
+          fetchData: (args) => Effect.succeed({ data: `data-${args.id}`, timestamp: 123 }),
         },
       });
 
@@ -112,9 +115,9 @@ describe("Worker neverthrow Package", () => {
         activities: {
           fetchData: (
             _args,
-          ): ResultAsync<{ data: string; timestamp: number }, ApplicationFailure> =>
+          ): Effect.Effect<{ data: string; timestamp: number }, ApplicationFailure> =>
             // @ts-expect-error - intentionally returning invalid output
-            okAsync({ data: "test" }), // Missing timestamp
+            Effect.succeed({ data: "test" }), // Missing timestamp
         },
       });
 
@@ -122,15 +125,15 @@ describe("Worker neverthrow Package", () => {
       await expect(badActivities["fetchData"]({ id: "abc" })).rejects.toThrow();
     });
 
-    it("should handle ok() by returning value", async () => {
+    it("should handle Effect.succeed() by returning value", async () => {
       // GIVEN
       const contract = {
         taskQueue: "test-queue",
         workflows: {},
         activities: {
           successActivity: {
-            input: z.object({ value: z.string() }),
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.Struct({ value: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
         },
       } satisfies ContractDefinition;
@@ -138,7 +141,7 @@ describe("Worker neverthrow Package", () => {
       const activities = declareActivitiesHandler({
         contract,
         activities: {
-          successActivity: (args) => okAsync({ result: `success-${args.value}` }),
+          successActivity: (args) => Effect.succeed({ result: `success-${args.value}` }),
         },
       });
 
@@ -149,15 +152,15 @@ describe("Worker neverthrow Package", () => {
       expect(result).toEqual(expect.objectContaining({ result: "success-test" }));
     });
 
-    it("should handle err() by throwing exception", async () => {
+    it("should handle Effect.fail() by throwing exception", async () => {
       // GIVEN
       const contract = {
         taskQueue: "test-queue",
         workflows: {},
         activities: {
           failingActivity: {
-            input: z.object({ value: z.string() }),
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.Struct({ value: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
         },
       } satisfies ContractDefinition;
@@ -166,7 +169,7 @@ describe("Worker neverthrow Package", () => {
         contract,
         activities: {
           failingActivity: (_args) =>
-            errAsync(
+            Effect.fail(
               ApplicationFailure.create({
                 type: "ACTIVITY_FAILED",
                 message: "Something went wrong",
@@ -190,14 +193,14 @@ describe("Worker neverthrow Package", () => {
       expect((rejected as ApplicationFailure).details).toEqual([{ info: "additional details" }]);
     });
 
-    it("preserves `nonRetryable: true` when unwrapping err() and rethrowing the ApplicationFailure", async () => {
+    it("preserves `nonRetryable: true` when unwrapping Effect.fail() and rethrowing the ApplicationFailure", async () => {
       const contract = {
         taskQueue: "test-queue",
         workflows: {},
         activities: {
           permanentlyFailingActivity: {
-            input: z.object({}),
-            output: z.object({}),
+            input: ss(Schema.Struct({})),
+            output: ss(Schema.Struct({})),
           },
         },
       } satisfies ContractDefinition;
@@ -206,7 +209,7 @@ describe("Worker neverthrow Package", () => {
         contract,
         activities: {
           permanentlyFailingActivity: (_args) =>
-            errAsync(
+            Effect.fail(
               ApplicationFailure.create({
                 type: "PERMANENT",
                 message: "do not retry",
@@ -233,8 +236,8 @@ describe("Worker neverthrow Package", () => {
         workflows: {},
         activities: {
           asyncActivity: {
-            input: z.object({ delay: z.number() }),
-            output: z.object({ completed: z.boolean() }),
+            input: ss(Schema.Struct({ delay: Schema.Number })),
+            output: ss(Schema.Struct({ completed: Schema.Boolean })),
           },
         },
       } satisfies ContractDefinition;
@@ -243,10 +246,11 @@ describe("Worker neverthrow Package", () => {
         contract,
         activities: {
           asyncActivity: (args) =>
-            ResultAsync.fromSafePromise<{ completed: boolean }, ApplicationFailure>(
-              new Promise((resolve) => {
-                setTimeout(() => resolve({ completed: true }), args.delay);
-              }),
+            Effect.promise<{ completed: boolean }>(
+              () =>
+                new Promise((resolve) => {
+                  setTimeout(() => resolve({ completed: true }), args.delay);
+                }),
             ),
         },
       });
@@ -264,12 +268,12 @@ describe("Worker neverthrow Package", () => {
         taskQueue: "test-queue",
         workflows: {
           orderWorkflow: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ status: z.string() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ status: Schema.String })),
             activities: {
               validateOrder: {
-                input: z.object({ orderId: z.string() }),
-                output: z.object({ valid: z.boolean() }),
+                input: ss(Schema.Struct({ orderId: Schema.String })),
+                output: ss(Schema.Struct({ valid: Schema.Boolean })),
               },
             },
           },
@@ -280,7 +284,7 @@ describe("Worker neverthrow Package", () => {
         contract,
         activities: {
           orderWorkflow: {
-            validateOrder: (args) => okAsync({ valid: args.orderId.length > 0 }),
+            validateOrder: (args) => Effect.succeed({ valid: args.orderId.length > 0 }),
           },
         },
       });
@@ -299,8 +303,8 @@ describe("Worker neverthrow Package", () => {
         workflows: {},
         activities: {
           validActivity: {
-            input: z.object({ value: z.string() }),
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.Struct({ value: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
         },
       } satisfies ContractDefinition;
@@ -310,9 +314,9 @@ describe("Worker neverthrow Package", () => {
         declareActivitiesHandler({
           contract,
           activities: {
-            validActivity: (_args: unknown) => okAsync({ result: "test" }),
+            validActivity: (_args: unknown) => Effect.succeed({ result: "test" }),
             // @ts-expect-error - intentionally missing activity definition
-            unknownActivity: (_args: unknown) => okAsync({ result: "test" }),
+            unknownActivity: (_args: unknown) => Effect.succeed({ result: "test" }),
           },
         });
       }).toThrowError(new ActivityDefinitionNotFoundError("unknownActivity", ["validActivity"]));
@@ -327,8 +331,13 @@ describe("Worker neverthrow Package", () => {
         workflows: {},
         activities: {
           strictActivity: {
-            input: z.object({ amount: z.number().positive(), email: z.string().email() }),
-            output: z.object({ success: z.boolean() }),
+            input: ss(
+              Schema.Struct({
+                amount: Schema.Number.pipe(Schema.positive()),
+                email: Schema.String.pipe(Schema.pattern(/.+@.+/)),
+              }),
+            ),
+            output: ss(Schema.Struct({ success: Schema.Boolean })),
           },
         },
       } satisfies ContractDefinition;
@@ -336,7 +345,7 @@ describe("Worker neverthrow Package", () => {
       const activities = declareActivitiesHandler({
         contract,
         activities: {
-          strictActivity: (_args) => okAsync({ success: true }),
+          strictActivity: (_args) => Effect.succeed({ success: true }),
         },
       });
 
@@ -361,8 +370,13 @@ describe("Worker neverthrow Package", () => {
         workflows: {},
         activities: {
           strictOutputActivity: {
-            input: z.object({ id: z.string() }),
-            output: z.object({ value: z.number(), status: z.enum(["active", "inactive"]) }),
+            input: ss(Schema.Struct({ id: Schema.String })),
+            output: ss(
+              Schema.Struct({
+                value: Schema.Number,
+                status: Schema.Literal("active", "inactive"),
+              }),
+            ),
           },
         },
       } satisfies ContractDefinition;
@@ -371,7 +385,8 @@ describe("Worker neverthrow Package", () => {
         contract,
         activities: {
           // @ts-expect-error - intentionally returning invalid output
-          strictOutputActivity: (_args) => okAsync({ value: "not-a-number", status: "active" }),
+          strictOutputActivity: (_args) =>
+            Effect.succeed({ value: "not-a-number", status: "active" }),
         },
       });
 

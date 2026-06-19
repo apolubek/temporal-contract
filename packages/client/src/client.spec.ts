@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { z } from "zod";
+import { Schema, Effect, Either } from "effect";
+
+const ss = Schema.standardSchemaV1;
 import { defineContract, defineSearchAttribute, defineWorkflow } from "@temporal-contract/contract";
 import { readTypedSearchAttributes, TypedClient } from "./client.js";
 import {
@@ -104,29 +106,29 @@ describe("TypedClient", () => {
     taskQueue: "test-queue",
     workflows: {
       testWorkflow: {
-        input: z.object({ name: z.string(), value: z.number() }),
-        output: z.object({ result: z.string() }),
+        input: ss(Schema.Struct({ name: Schema.String, value: Schema.Number })),
+        output: ss(Schema.Struct({ result: Schema.String })),
         queries: {
           getStatus: {
-            input: z.tuple([]),
-            output: z.string(),
+            input: ss(Schema.Tuple()),
+            output: ss(Schema.String),
           },
         },
         signals: {
           updateProgress: {
-            input: z.tuple([z.number()]),
+            input: ss(Schema.Tuple(Schema.Number)),
           },
         },
         updates: {
           setConfig: {
-            input: z.tuple([z.object({ value: z.string() })]),
-            output: z.boolean(),
+            input: ss(Schema.Tuple(Schema.Struct({ value: Schema.String }))),
+            output: ss(Schema.Boolean),
           },
         },
       },
       simpleWorkflow: {
-        input: z.object({ message: z.string() }),
-        output: z.string(),
+        input: ss(Schema.Struct({ message: Schema.String })),
+        output: ss(Schema.String),
       },
     },
   });
@@ -146,7 +148,7 @@ describe("TypedClient", () => {
   });
 
   describe("startWorkflow", () => {
-    it("should start a workflow with valid input and return Ok result", async () => {
+    it("should start a workflow with valid input and return Right result", async () => {
       const mockHandle = {
         workflowId: "test-123",
         result: vi.fn().mockResolvedValue({ result: "success" }),
@@ -161,14 +163,18 @@ describe("TypedClient", () => {
 
       mockWorkflow.start.mockResolvedValue(mockHandle);
 
-      const result = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual(
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual(
           expect.objectContaining({
             workflowId: "test-123",
           }),
@@ -182,46 +188,55 @@ describe("TypedClient", () => {
       });
     });
 
-    it("should return Error result for invalid input", async () => {
-      const result = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: "not-a-number" as unknown as number },
-      });
+    it("should return Left result for invalid input", async () => {
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: "not-a-number" as unknown as number },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowValidationError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowValidationError);
       }
     });
 
-    it("should return Error result for non-existent workflow", async () => {
-      const result = await typedClient.startWorkflow(
-        "nonExistentWorkflow" as unknown as "testWorkflow",
-        {
-          workflowId: "test-123",
-          args: {} as unknown as { name: string; value: number },
-        },
+    it("should return Left result for non-existent workflow", async () => {
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("nonExistentWorkflow" as unknown as "testWorkflow", {
+            workflowId: "test-123",
+            args: {} as unknown as { name: string; value: number },
+          }),
+        ),
       );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowNotFoundError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowNotFoundError);
       }
     });
   });
 
   describe("executeWorkflow", () => {
-    it("should execute a workflow with valid input and return Ok result", async () => {
+    it("should execute a workflow with valid input and return Right result", async () => {
       mockWorkflow.execute.mockResolvedValue({ result: "success" });
 
-      const result = await typedClient.executeWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.executeWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({ result: "success" });
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({ result: "success" });
       }
 
       expect(mockWorkflow.execute).toHaveBeenCalledWith("testWorkflow", {
@@ -231,29 +246,37 @@ describe("TypedClient", () => {
       });
     });
 
-    it("should return Error result for invalid output", async () => {
+    it("should return Left result for invalid output", async () => {
       mockWorkflow.execute.mockResolvedValue({ wrong: "output" });
 
-      const result = await typedClient.executeWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.executeWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowValidationError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowValidationError);
       }
     });
 
-    it("should return Error result when workflow execution throws", async () => {
+    it("should return Left result when workflow execution throws", async () => {
       mockWorkflow.execute.mockRejectedValue(new Error("Workflow execution failed"));
 
-      const result = await typedClient.executeWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.executeWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
+      expect(Either.isLeft(result)).toBe(true);
     });
   });
 
@@ -286,17 +309,21 @@ describe("TypedClient", () => {
       const handle = mockHandle();
       mockWorkflow.signalWithStart.mockResolvedValue(handle);
 
-      const result = await typedClient.signalWithStart("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-        signalName: "updateProgress",
-        signalArgs: [50],
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.signalWithStart("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+            signalName: "updateProgress",
+            signalArgs: [50],
+          }),
+        ),
+      );
 
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value.workflowId).toBe("test-123");
-        expect(result.value.signaledRunId).toBe("run-abc");
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right.workflowId).toBe("test-123");
+        expect(result.right.signaledRunId).toBe("run-abc");
       }
 
       expect(mockWorkflow.signalWithStart).toHaveBeenCalledWith("testWorkflow", {
@@ -309,52 +336,64 @@ describe("TypedClient", () => {
     });
 
     it("returns WorkflowNotFoundError when the workflow isn't declared", async () => {
-      const result = await typedClient.signalWithStart(
-        // @ts-expect-error testing runtime validation
-        "nonExistent",
-        {
-          workflowId: "test-123",
-          args: { name: "hello", value: 42 },
-          signalName: "updateProgress",
-          signalArgs: [50],
-        },
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.signalWithStart(
+            // @ts-expect-error testing runtime validation
+            "nonExistent",
+            {
+              workflowId: "test-123",
+              args: { name: "hello", value: 42 },
+              signalName: "updateProgress",
+              signalArgs: [50],
+            },
+          ),
+        ),
       );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowNotFoundError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowNotFoundError);
       }
       expect(mockWorkflow.signalWithStart).not.toHaveBeenCalled();
     });
 
     it("returns WorkflowValidationError when workflow input fails validation", async () => {
-      const result = await typedClient.signalWithStart("testWorkflow", {
-        workflowId: "test-123",
-        // @ts-expect-error testing runtime validation
-        args: { name: "hello" }, // missing 'value'
-        signalName: "updateProgress",
-        signalArgs: [50],
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.signalWithStart("testWorkflow", {
+            workflowId: "test-123",
+            // @ts-expect-error testing runtime validation
+            args: { name: "hello" }, // missing 'value'
+            signalName: "updateProgress",
+            signalArgs: [50],
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowValidationError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowValidationError);
       }
       expect(mockWorkflow.signalWithStart).not.toHaveBeenCalled();
     });
 
     it("returns SignalValidationError when signal input fails validation", async () => {
-      const result = await typedClient.signalWithStart("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-        signalName: "updateProgress",
-        // @ts-expect-error testing runtime validation
-        signalArgs: ["not a number"],
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.signalWithStart("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+            signalName: "updateProgress",
+            // @ts-expect-error testing runtime validation
+            signalArgs: ["not a number"],
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(SignalValidationError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(SignalValidationError);
       }
       expect(mockWorkflow.signalWithStart).not.toHaveBeenCalled();
     });
@@ -362,23 +401,27 @@ describe("TypedClient", () => {
     it("returns RuntimeClientError when the underlying Temporal call rejects", async () => {
       mockWorkflow.signalWithStart.mockRejectedValue(new Error("temporal down"));
 
-      const result = await typedClient.signalWithStart("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-        signalName: "updateProgress",
-        signalArgs: [50],
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.signalWithStart("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+            signalName: "updateProgress",
+            signalArgs: [50],
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(RuntimeClientError);
-        expect((result.error as RuntimeClientError).operation).toBe("signalWithStart");
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(RuntimeClientError);
+        expect((result.left as RuntimeClientError).operation).toBe("signalWithStart");
       }
     });
   });
 
   describe("getHandle", () => {
-    it("should get a workflow handle and return Ok result", async () => {
+    it("should get a workflow handle and return Right result", async () => {
       const mockHandle = {
         workflowId: "test-123",
         result: vi.fn().mockResolvedValue({ result: "success" }),
@@ -393,23 +436,26 @@ describe("TypedClient", () => {
 
       mockWorkflow.getHandle.mockReturnValue(mockHandle);
 
-      const result = await typedClient.getHandle("testWorkflow", "test-123");
+      const result = await Effect.runPromise(
+        Effect.either(typedClient.getHandle("testWorkflow", "test-123")),
+      );
 
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual(expect.objectContaining({ workflowId: "test-123" }));
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual(expect.objectContaining({ workflowId: "test-123" }));
       }
     });
 
-    it("should return Error result for non-existent workflow", async () => {
-      const result = await typedClient.getHandle(
-        "nonExistentWorkflow" as unknown as "testWorkflow",
-        "test-123",
+    it("should return Left result for non-existent workflow", async () => {
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.getHandle("nonExistentWorkflow" as unknown as "testWorkflow", "test-123"),
+        ),
       );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowNotFoundError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowNotFoundError);
       }
     });
   });
@@ -449,126 +495,162 @@ describe("TypedClient", () => {
       mockWorkflow.start.mockResolvedValue(mockHandle);
     });
 
-    it("should call result() with Result pattern", async () => {
-      const handleResult = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+    it("should call result() with Effect pattern", async () => {
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
+      expect(Either.isRight(handleResult)).toBe(true);
 
-      if (handleResult.isOk()) {
-        const result = await handleResult.value.result();
+      if (Either.isRight(handleResult)) {
+        const result = await Effect.runPromise(Effect.either(handleResult.right.result()));
 
-        expect(result.isOk()).toBe(true);
-        if (result.isOk()) {
-          expect(result.value).toEqual({ result: "success" });
+        expect(Either.isRight(result)).toBe(true);
+        if (Either.isRight(result)) {
+          expect(result.right).toEqual({ result: "success" });
         }
       }
     });
 
-    it("should call queries with Result pattern", async () => {
+    it("should call queries with Effect pattern", async () => {
       mockHandle.query.mockResolvedValue("running");
 
-      const handleResult = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
+      expect(Either.isRight(handleResult)).toBe(true);
 
-      if (handleResult.isOk()) {
-        const result = await handleResult.value.queries.getStatus([]);
+      if (Either.isRight(handleResult)) {
+        const result = await Effect.runPromise(
+          Effect.either(handleResult.right.queries.getStatus([])),
+        );
 
-        expect(result.isOk()).toBe(true);
-        if (result.isOk()) {
-          expect(result.value).toEqual("running");
+        expect(Either.isRight(result)).toBe(true);
+        if (Either.isRight(result)) {
+          expect(result.right).toEqual("running");
         }
       }
     });
 
-    it("should call signals with Result pattern", async () => {
-      const handleResult = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+    it("should call signals with Effect pattern", async () => {
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
+      expect(Either.isRight(handleResult)).toBe(true);
 
-      if (handleResult.isOk()) {
-        const result = await handleResult.value.signals.updateProgress([50]);
+      if (Either.isRight(handleResult)) {
+        const result = await Effect.runPromise(
+          Effect.either(handleResult.right.signals.updateProgress([50])),
+        );
 
-        expect(result.isOk()).toBe(true);
+        expect(Either.isRight(result)).toBe(true);
         expect(mockHandle.signal).toHaveBeenCalledWith("updateProgress", [50]);
       }
     });
 
-    it("should call updates with Result pattern", async () => {
+    it("should call updates with Effect pattern", async () => {
       mockHandle.executeUpdate.mockResolvedValue(true);
 
-      const handleResult = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
+      expect(Either.isRight(handleResult)).toBe(true);
 
-      if (handleResult.isOk()) {
-        const result = await handleResult.value.updates.setConfig([{ value: "new-config" }]);
+      if (Either.isRight(handleResult)) {
+        const result = await Effect.runPromise(
+          Effect.either(handleResult.right.updates.setConfig([{ value: "new-config" }])),
+        );
 
-        expect(result.isOk()).toBe(true);
-        if (result.isOk()) {
-          expect(result.value).toEqual(true);
+        expect(Either.isRight(result)).toBe(true);
+        if (Either.isRight(result)) {
+          expect(result.right).toEqual(true);
         }
       }
     });
 
-    it("should call terminate with Result pattern", async () => {
-      const handleResult = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+    it("should call terminate with Effect pattern", async () => {
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
+      expect(Either.isRight(handleResult)).toBe(true);
 
-      if (handleResult.isOk()) {
-        const result = await handleResult.value.terminate("test reason");
+      if (Either.isRight(handleResult)) {
+        const result = await Effect.runPromise(
+          Effect.either(handleResult.right.terminate("test reason")),
+        );
 
-        expect(result.isOk()).toBe(true);
+        expect(Either.isRight(result)).toBe(true);
         expect(mockHandle.terminate).toHaveBeenCalledWith("test reason");
       }
     });
 
-    it("should call cancel with Result pattern", async () => {
-      const handleResult = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+    it("should call cancel with Effect pattern", async () => {
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
+      expect(Either.isRight(handleResult)).toBe(true);
 
-      if (handleResult.isOk()) {
-        const result = await handleResult.value.cancel();
+      if (Either.isRight(handleResult)) {
+        const result = await Effect.runPromise(Effect.either(handleResult.right.cancel()));
 
-        expect(result.isOk()).toBe(true);
+        expect(Either.isRight(result)).toBe(true);
         expect(mockHandle.cancel).toHaveBeenCalled();
       }
     });
 
-    it("should call describe with Result pattern", async () => {
-      const handleResult = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+    it("should call describe with Effect pattern", async () => {
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
+      expect(Either.isRight(handleResult)).toBe(true);
 
-      if (handleResult.isOk()) {
-        const result = await handleResult.value.describe();
+      if (Either.isRight(handleResult)) {
+        const result = await Effect.runPromise(Effect.either(handleResult.right.describe()));
 
-        expect(result.isOk()).toBe(true);
-        if (result.isOk()) {
-          expect(result.value).toEqual(expect.objectContaining({ workflowId: "test-123" }));
+        expect(Either.isRight(result)).toBe(true);
+        if (Either.isRight(result)) {
+          expect(result.right).toEqual(expect.objectContaining({ workflowId: "test-123" }));
         }
       }
     });
@@ -578,79 +660,107 @@ describe("TypedClient", () => {
       // mapping for queries / signals / updates. These tests pin those paths.
 
       it("returns QueryValidationError when query input fails validation", async () => {
-        const handleResult = await typedClient.startWorkflow("testWorkflow", {
-          workflowId: "test-123",
-          args: { name: "hello", value: 42 },
-        });
-        if (!handleResult.isOk()) throw new Error("expected Ok");
+        const handleResult = await Effect.runPromise(
+          Effect.either(
+            typedClient.startWorkflow("testWorkflow", {
+              workflowId: "test-123",
+              args: { name: "hello", value: 42 },
+            }),
+          ),
+        );
+        if (!Either.isRight(handleResult)) throw new Error("expected Right");
 
-        // getStatus expects z.tuple([]); pass a non-tuple to bypass at runtime
-        const result = await handleResult.value.queries.getStatus(
-          // @ts-expect-error testing runtime validation
-          [123],
+        // getStatus expects Schema.Tuple([]); pass a non-tuple to bypass at runtime
+        const result = await Effect.runPromise(
+          Effect.either(
+            handleResult.right.queries.getStatus(
+              // @ts-expect-error testing runtime validation
+              [123],
+            ),
+          ),
         );
 
-        expect(result.isErr()).toBe(true);
-        if (result.isErr()) {
-          expect(result.error).toBeInstanceOf(QueryValidationError);
-          expect((result.error as QueryValidationError).direction).toBe("input");
+        expect(Either.isLeft(result)).toBe(true);
+        if (Either.isLeft(result)) {
+          expect(result.left).toBeInstanceOf(QueryValidationError);
+          expect((result.left as QueryValidationError).direction).toBe("input");
         }
         expect(mockHandle.query).not.toHaveBeenCalled();
       });
 
       it("returns QueryValidationError when query output fails validation", async () => {
-        // Mock returns a non-string; output schema is z.string()
+        // Mock returns a non-string; output schema is Schema.String
         mockHandle.query.mockResolvedValue(42);
 
-        const handleResult = await typedClient.startWorkflow("testWorkflow", {
-          workflowId: "test-123",
-          args: { name: "hello", value: 42 },
-        });
-        if (!handleResult.isOk()) throw new Error("expected Ok");
+        const handleResult = await Effect.runPromise(
+          Effect.either(
+            typedClient.startWorkflow("testWorkflow", {
+              workflowId: "test-123",
+              args: { name: "hello", value: 42 },
+            }),
+          ),
+        );
+        if (!Either.isRight(handleResult)) throw new Error("expected Right");
 
-        const result = await handleResult.value.queries.getStatus([]);
+        const result = await Effect.runPromise(
+          Effect.either(handleResult.right.queries.getStatus([])),
+        );
 
-        expect(result.isErr()).toBe(true);
-        if (result.isErr()) {
-          expect(result.error).toBeInstanceOf(QueryValidationError);
-          expect((result.error as QueryValidationError).direction).toBe("output");
+        expect(Either.isLeft(result)).toBe(true);
+        if (Either.isLeft(result)) {
+          expect(result.left).toBeInstanceOf(QueryValidationError);
+          expect((result.left as QueryValidationError).direction).toBe("output");
         }
       });
 
       it("returns RuntimeClientError when the underlying query call rejects", async () => {
         mockHandle.query.mockRejectedValue(new Error("network down"));
 
-        const handleResult = await typedClient.startWorkflow("testWorkflow", {
-          workflowId: "test-123",
-          args: { name: "hello", value: 42 },
-        });
-        if (!handleResult.isOk()) throw new Error("expected Ok");
+        const handleResult = await Effect.runPromise(
+          Effect.either(
+            typedClient.startWorkflow("testWorkflow", {
+              workflowId: "test-123",
+              args: { name: "hello", value: 42 },
+            }),
+          ),
+        );
+        if (!Either.isRight(handleResult)) throw new Error("expected Right");
 
-        const result = await handleResult.value.queries.getStatus([]);
+        const result = await Effect.runPromise(
+          Effect.either(handleResult.right.queries.getStatus([])),
+        );
 
-        expect(result.isErr()).toBe(true);
-        if (result.isErr()) {
-          expect(result.error).toBeInstanceOf(RuntimeClientError);
-          expect((result.error as RuntimeClientError).operation).toBe("query");
+        expect(Either.isLeft(result)).toBe(true);
+        if (Either.isLeft(result)) {
+          expect(result.left).toBeInstanceOf(RuntimeClientError);
+          expect((result.left as RuntimeClientError).operation).toBe("query");
         }
       });
 
       it("returns SignalValidationError when signal input fails validation", async () => {
-        const handleResult = await typedClient.startWorkflow("testWorkflow", {
-          workflowId: "test-123",
-          args: { name: "hello", value: 42 },
-        });
-        if (!handleResult.isOk()) throw new Error("expected Ok");
+        const handleResult = await Effect.runPromise(
+          Effect.either(
+            typedClient.startWorkflow("testWorkflow", {
+              workflowId: "test-123",
+              args: { name: "hello", value: 42 },
+            }),
+          ),
+        );
+        if (!Either.isRight(handleResult)) throw new Error("expected Right");
 
-        // updateProgress expects z.tuple([z.number()]); pass a string
-        const result = await handleResult.value.signals.updateProgress(
-          // @ts-expect-error testing runtime validation
-          ["not a number"],
+        // updateProgress expects Schema.Tuple([Schema.Number]); pass a string
+        const result = await Effect.runPromise(
+          Effect.either(
+            handleResult.right.signals.updateProgress(
+              // @ts-expect-error testing runtime validation
+              ["not a number"],
+            ),
+          ),
         );
 
-        expect(result.isErr()).toBe(true);
-        if (result.isErr()) {
-          expect(result.error).toBeInstanceOf(SignalValidationError);
+        expect(Either.isLeft(result)).toBe(true);
+        if (Either.isLeft(result)) {
+          expect(result.left).toBeInstanceOf(SignalValidationError);
         }
         expect(mockHandle.signal).not.toHaveBeenCalled();
       });
@@ -658,119 +768,148 @@ describe("TypedClient", () => {
       it("returns RuntimeClientError when the underlying signal call rejects", async () => {
         mockHandle.signal.mockRejectedValue(new Error("connection reset"));
 
-        const handleResult = await typedClient.startWorkflow("testWorkflow", {
-          workflowId: "test-123",
-          args: { name: "hello", value: 42 },
-        });
-        if (!handleResult.isOk()) throw new Error("expected Ok");
+        const handleResult = await Effect.runPromise(
+          Effect.either(
+            typedClient.startWorkflow("testWorkflow", {
+              workflowId: "test-123",
+              args: { name: "hello", value: 42 },
+            }),
+          ),
+        );
+        if (!Either.isRight(handleResult)) throw new Error("expected Right");
 
-        const result = await handleResult.value.signals.updateProgress([50]);
+        const result = await Effect.runPromise(
+          Effect.either(handleResult.right.signals.updateProgress([50])),
+        );
 
-        expect(result.isErr()).toBe(true);
-        if (result.isErr()) {
-          expect(result.error).toBeInstanceOf(RuntimeClientError);
-          expect((result.error as RuntimeClientError).operation).toBe("signal");
+        expect(Either.isLeft(result)).toBe(true);
+        if (Either.isLeft(result)) {
+          expect(result.left).toBeInstanceOf(RuntimeClientError);
+          expect((result.left as RuntimeClientError).operation).toBe("signal");
         }
       });
 
       it("returns UpdateValidationError when update input fails validation", async () => {
-        const handleResult = await typedClient.startWorkflow("testWorkflow", {
-          workflowId: "test-123",
-          args: { name: "hello", value: 42 },
-        });
-        if (!handleResult.isOk()) throw new Error("expected Ok");
+        const handleResult = await Effect.runPromise(
+          Effect.either(
+            typedClient.startWorkflow("testWorkflow", {
+              workflowId: "test-123",
+              args: { name: "hello", value: 42 },
+            }),
+          ),
+        );
+        if (!Either.isRight(handleResult)) throw new Error("expected Right");
 
-        // setConfig expects z.tuple([z.object({ value: z.string() })]);
+        // setConfig expects Schema.Tuple([Schema.Struct({ value: Schema.String })]);
         // pass an object with the wrong shape
-        const result = await handleResult.value.updates.setConfig(
-          // @ts-expect-error testing runtime validation
-          [{ value: 99 }],
+        const result = await Effect.runPromise(
+          Effect.either(
+            handleResult.right.updates.setConfig(
+              // @ts-expect-error testing runtime validation
+              [{ value: 99 }],
+            ),
+          ),
         );
 
-        expect(result.isErr()).toBe(true);
-        if (result.isErr()) {
-          expect(result.error).toBeInstanceOf(UpdateValidationError);
-          expect((result.error as UpdateValidationError).direction).toBe("input");
+        expect(Either.isLeft(result)).toBe(true);
+        if (Either.isLeft(result)) {
+          expect(result.left).toBeInstanceOf(UpdateValidationError);
+          expect((result.left as UpdateValidationError).direction).toBe("input");
         }
         expect(mockHandle.executeUpdate).not.toHaveBeenCalled();
       });
 
       it("returns UpdateValidationError when update output fails validation", async () => {
-        // setConfig output schema is z.boolean(); return a string
+        // setConfig output schema is Schema.Boolean; return a string
         mockHandle.executeUpdate.mockResolvedValue("not a boolean");
 
-        const handleResult = await typedClient.startWorkflow("testWorkflow", {
-          workflowId: "test-123",
-          args: { name: "hello", value: 42 },
-        });
-        if (!handleResult.isOk()) throw new Error("expected Ok");
+        const handleResult = await Effect.runPromise(
+          Effect.either(
+            typedClient.startWorkflow("testWorkflow", {
+              workflowId: "test-123",
+              args: { name: "hello", value: 42 },
+            }),
+          ),
+        );
+        if (!Either.isRight(handleResult)) throw new Error("expected Right");
 
-        const result = await handleResult.value.updates.setConfig([{ value: "ok" }]);
+        const result = await Effect.runPromise(
+          Effect.either(handleResult.right.updates.setConfig([{ value: "ok" }])),
+        );
 
-        expect(result.isErr()).toBe(true);
-        if (result.isErr()) {
-          expect(result.error).toBeInstanceOf(UpdateValidationError);
-          expect((result.error as UpdateValidationError).direction).toBe("output");
+        expect(Either.isLeft(result)).toBe(true);
+        if (Either.isLeft(result)) {
+          expect(result.left).toBeInstanceOf(UpdateValidationError);
+          expect((result.left as UpdateValidationError).direction).toBe("output");
         }
       });
 
       it("returns RuntimeClientError when the underlying update call rejects", async () => {
         mockHandle.executeUpdate.mockRejectedValue(new Error("update timeout"));
 
-        const handleResult = await typedClient.startWorkflow("testWorkflow", {
-          workflowId: "test-123",
-          args: { name: "hello", value: 42 },
-        });
-        if (!handleResult.isOk()) throw new Error("expected Ok");
+        const handleResult = await Effect.runPromise(
+          Effect.either(
+            typedClient.startWorkflow("testWorkflow", {
+              workflowId: "test-123",
+              args: { name: "hello", value: 42 },
+            }),
+          ),
+        );
+        if (!Either.isRight(handleResult)) throw new Error("expected Right");
 
-        const result = await handleResult.value.updates.setConfig([{ value: "ok" }]);
+        const result = await Effect.runPromise(
+          Effect.either(handleResult.right.updates.setConfig([{ value: "ok" }])),
+        );
 
-        expect(result.isErr()).toBe(true);
-        if (result.isErr()) {
-          expect(result.error).toBeInstanceOf(RuntimeClientError);
-          expect((result.error as RuntimeClientError).operation).toBe("update");
+        expect(Either.isLeft(result)).toBe(true);
+        if (Either.isLeft(result)) {
+          expect(result.left).toBeInstanceOf(RuntimeClientError);
+          expect((result.left as RuntimeClientError).operation).toBe("update");
         }
       });
     });
   });
 
-  describe("Result pattern matching", () => {
-    it("should support match() on results", async () => {
+  describe("Effect pattern matching", () => {
+    it("should support pipe(Effect.map(...)) on results", async () => {
       mockWorkflow.execute.mockResolvedValue({ result: "success" });
 
-      const result = await typedClient.executeWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const mapped = await Effect.runPromise(
+        typedClient
+          .executeWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          })
+          .pipe(Effect.map((value) => value.result.toUpperCase())),
+      );
+
+      expect(mapped).toBe("SUCCESS");
+    });
+
+    it("should support Effect.match(...) on results", async () => {
+      mockWorkflow.execute.mockResolvedValue({ result: "success" });
 
       let matched = false;
-      result.match(
-        (value) => {
-          matched = true;
-          expect(value).toEqual({ result: "success" });
-        },
-        () => {
-          throw new Error("Should not be called");
-        },
+      await Effect.runPromise(
+        typedClient
+          .executeWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: (value) => {
+                matched = true;
+                expect(value).toEqual({ result: "success" });
+              },
+              onFailure: () => {
+                throw new Error("Should not be called");
+              },
+            }),
+          ),
       );
 
       expect(matched).toBe(true);
-    });
-
-    it("should support map() on Ok results", async () => {
-      mockWorkflow.execute.mockResolvedValue({ result: "success" });
-
-      const result = await typedClient.executeWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
-
-      const mapped = result.map((value) => value.result.toUpperCase());
-
-      expect(mapped.isOk()).toBe(true);
-      if (mapped.isOk()) {
-        expect(mapped.value).toEqual("SUCCESS");
-      }
     });
   });
 
@@ -782,10 +921,10 @@ describe("TypedClient", () => {
       taskQueue: "search-q",
       workflows: {
         processOrder: defineWorkflow({
-          input: z.object({ orderId: z.string() }),
-          output: z.object({ status: z.string() }),
+          input: ss(Schema.Struct({ orderId: Schema.String })),
+          output: ss(Schema.Struct({ status: Schema.String })),
           signals: {
-            cancel: { input: z.tuple([z.object({ reason: z.string() })]) },
+            cancel: { input: ss(Schema.Tuple(Schema.Struct({ reason: Schema.String }))) },
           },
           searchAttributes: {
             customerId: defineSearchAttribute({ kind: "KEYWORD" }),
@@ -796,8 +935,8 @@ describe("TypedClient", () => {
           },
         }),
         plain: defineWorkflow({
-          input: z.object({ id: z.string() }),
-          output: z.object({}),
+          input: ss(Schema.Struct({ id: Schema.String })),
+          output: ss(Schema.Struct({})),
         }),
       },
     });
@@ -824,19 +963,23 @@ describe("TypedClient", () => {
         fetchHistory: vi.fn(),
       });
 
-      const result = await searchClient.startWorkflow("processOrder", {
-        workflowId: "order-1",
-        args: { orderId: "ORD-1" },
-        searchAttributes: {
-          customerId: "CUST-1",
-          priority: 3,
-          placedAt,
-          tags: ["urgent", "vip"],
-          urgent: true,
-        },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          searchClient.startWorkflow("processOrder", {
+            workflowId: "order-1",
+            args: { orderId: "ORD-1" },
+            searchAttributes: {
+              customerId: "CUST-1",
+              priority: 3,
+              placedAt,
+              tags: ["urgent", "vip"],
+              urgent: true,
+            },
+          }),
+        ),
+      );
 
-      expect(result.isOk()).toBe(true);
+      expect(Either.isRight(result)).toBe(true);
       const call = mockWorkflow.start.mock.calls[0];
       expect(call?.[0]).toBe("processOrder");
       const passed = call?.[1] as { typedSearchAttributes?: TypedSearchAttributes };
@@ -856,10 +999,12 @@ describe("TypedClient", () => {
         fetchHistory: vi.fn(),
       });
 
-      await searchClient.startWorkflow("processOrder", {
-        workflowId: "order-1",
-        args: { orderId: "ORD-1" },
-      });
+      await Effect.runPromise(
+        searchClient.startWorkflow("processOrder", {
+          workflowId: "order-1",
+          args: { orderId: "ORD-1" },
+        }),
+      );
 
       const passed = mockWorkflow.start.mock.calls[0]?.[1] as Record<string, unknown>;
       expect(passed).not.toHaveProperty("typedSearchAttributes");
@@ -868,11 +1013,13 @@ describe("TypedClient", () => {
     it("works on executeWorkflow too", async () => {
       mockWorkflow.execute.mockResolvedValue({ status: "ok" });
 
-      await searchClient.executeWorkflow("processOrder", {
-        workflowId: "order-1",
-        args: { orderId: "ORD-1" },
-        searchAttributes: { customerId: "CUST-1" },
-      });
+      await Effect.runPromise(
+        searchClient.executeWorkflow("processOrder", {
+          workflowId: "order-1",
+          args: { orderId: "ORD-1" },
+          searchAttributes: { customerId: "CUST-1" },
+        }),
+      );
 
       const passed = mockWorkflow.execute.mock.calls[0]?.[1] as {
         typedSearchAttributes?: TypedSearchAttributes;
@@ -897,13 +1044,15 @@ describe("TypedClient", () => {
         fetchHistory: vi.fn(),
       });
 
-      await searchClient.signalWithStart("processOrder", {
-        workflowId: "order-1",
-        args: { orderId: "ORD-1" },
-        signalName: "cancel",
-        signalArgs: [{ reason: "duplicate" }],
-        searchAttributes: { customerId: "CUST-1" },
-      });
+      await Effect.runPromise(
+        searchClient.signalWithStart("processOrder", {
+          workflowId: "order-1",
+          args: { orderId: "ORD-1" },
+          signalName: "cancel",
+          signalArgs: [{ reason: "duplicate" }],
+          searchAttributes: { customerId: "CUST-1" },
+        }),
+      );
 
       const passed = mockWorkflow.signalWithStart.mock.calls[0]?.[1] as {
         typedSearchAttributes?: TypedSearchAttributes;
@@ -916,22 +1065,26 @@ describe("TypedClient", () => {
       // exists for typed-escape-hatch cases (`as never`, `as any`,
       // raw-call interop) where a typo would otherwise silently drop the
       // attribute and leave the workflow unindexed without any signal.
-      const result = await searchClient.startWorkflow("processOrder", {
-        workflowId: "order-1",
-        args: { orderId: "ORD-1" },
-        searchAttributes: {
-          customerId: "CUST-1",
-          // @ts-expect-error — `unknownAttr` isn't declared on processOrder
-          unknownAttr: "ignored",
-        },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          searchClient.startWorkflow("processOrder", {
+            workflowId: "order-1",
+            args: { orderId: "ORD-1" },
+            searchAttributes: {
+              customerId: "CUST-1",
+              // @ts-expect-error — `unknownAttr` isn't declared on processOrder
+              unknownAttr: "ignored",
+            },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(RuntimeClientError);
-        const op = (result.error as RuntimeClientError).operation;
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(RuntimeClientError);
+        const op = (result.left as RuntimeClientError).operation;
         expect(op).toBe("searchAttributes");
-        expect((result.error as RuntimeClientError).message).toContain("unknownAttr");
+        expect((result.left as RuntimeClientError).message).toContain("unknownAttr");
       }
       // Temporal must NOT have been called with the bad attribute.
       expect(mockWorkflow.start).not.toHaveBeenCalled();
@@ -944,22 +1097,26 @@ describe("TypedClient", () => {
       // re-introducing the escape-hatch gap on a different path. The helper
       // now treats the missing block as an empty declared map so the
       // per-key "undeclared" check fires uniformly.
-      const result = await searchClient.startWorkflow(
-        // `plain` declares no searchAttributes; pretend the caller cast
-        // through `as any` and tries to attach one anyway.
-        "plain",
-        {
-          workflowId: "plain-1",
-          args: { id: "P-1" },
-          searchAttributes: { customerId: "CUST-1" } as never,
-        },
+      const result = await Effect.runPromise(
+        Effect.either(
+          searchClient.startWorkflow(
+            // `plain` declares no searchAttributes; pretend the caller cast
+            // through `as any` and tries to attach one anyway.
+            "plain",
+            {
+              workflowId: "plain-1",
+              args: { id: "P-1" },
+              searchAttributes: { customerId: "CUST-1" } as never,
+            },
+          ),
+        ),
       );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(RuntimeClientError);
-        expect((result.error as RuntimeClientError).operation).toBe("searchAttributes");
-        expect((result.error as RuntimeClientError).message).toContain("customerId");
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(RuntimeClientError);
+        expect((result.left as RuntimeClientError).operation).toBe("searchAttributes");
+        expect((result.left as RuntimeClientError).message).toContain("customerId");
       }
       expect(mockWorkflow.start).not.toHaveBeenCalled();
     });
@@ -995,7 +1152,7 @@ describe("TypedClient", () => {
 
   describe("typed Temporal error discrimination", () => {
     // Closes #184 — Temporal's typed error classes flow through the typed
-    // client surface as discriminated Result.Error variants instead of
+    // client surface as discriminated Either.Left variants instead of
     // collapsing into a generic `RuntimeClientError`.
 
     it("startWorkflow surfaces WorkflowAlreadyStartedError when Temporal rejects with WorkflowExecutionAlreadyStartedError", async () => {
@@ -1003,15 +1160,19 @@ describe("TypedClient", () => {
         new WorkflowExecutionAlreadyStartedError("already started", "test-123", "testWorkflow"),
       );
 
-      const result = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowAlreadyStartedError);
-        const err = result.error as WorkflowAlreadyStartedError;
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowAlreadyStartedError);
+        const err = result.left as WorkflowAlreadyStartedError;
         expect(err.workflowId).toBe("test-123");
         expect(err.workflowType).toBe("testWorkflow");
         expect(err.cause).toBeInstanceOf(WorkflowExecutionAlreadyStartedError);
@@ -1021,16 +1182,20 @@ describe("TypedClient", () => {
     it("startWorkflow falls through to RuntimeClientError for unrelated errors", async () => {
       mockWorkflow.start.mockRejectedValue(new Error("network down"));
 
-      const result = await typedClient.startWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.startWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(RuntimeClientError);
-        expect(result.error).not.toBeInstanceOf(WorkflowAlreadyStartedError);
-        expect((result.error as RuntimeClientError).operation).toBe("startWorkflow");
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(RuntimeClientError);
+        expect(result.left).not.toBeInstanceOf(WorkflowAlreadyStartedError);
+        expect((result.left as RuntimeClientError).operation).toBe("startWorkflow");
       }
     });
 
@@ -1039,16 +1204,20 @@ describe("TypedClient", () => {
         new WorkflowExecutionAlreadyStartedError("already started", "test-123", "testWorkflow"),
       );
 
-      const result = await typedClient.signalWithStart("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-        signalName: "updateProgress",
-        signalArgs: [50],
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.signalWithStart("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+            signalName: "updateProgress",
+            signalArgs: [50],
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowAlreadyStartedError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowAlreadyStartedError);
       }
     });
 
@@ -1057,14 +1226,18 @@ describe("TypedClient", () => {
         new WorkflowExecutionAlreadyStartedError("already started", "test-123", "testWorkflow"),
       );
 
-      const result = await typedClient.executeWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.executeWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowAlreadyStartedError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowAlreadyStartedError);
       }
     });
 
@@ -1079,15 +1252,19 @@ describe("TypedClient", () => {
         new TemporalWorkflowFailedError("workflow failed", innerFailure, "NON_RETRYABLE_FAILURE"),
       );
 
-      const result = await typedClient.executeWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.executeWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowFailedError);
-        const err = result.error as WorkflowFailedError;
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowFailedError);
+        const err = result.left as WorkflowFailedError;
         expect(err.workflowId).toBe("test-123");
         // Cause should be the *inner* failure, not Temporal's wrapper.
         expect(err.cause).toBe(innerFailure);
@@ -1100,15 +1277,19 @@ describe("TypedClient", () => {
         new TemporalWorkflowNotFoundError("not found", "test-123", "run-1"),
       );
 
-      const result = await typedClient.executeWorkflow("testWorkflow", {
-        workflowId: "test-123",
-        args: { name: "hello", value: 42 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          typedClient.executeWorkflow("testWorkflow", {
+            workflowId: "test-123",
+            args: { name: "hello", value: 42 },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowExecutionNotFoundError);
-        const err = result.error as WorkflowExecutionNotFoundError;
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowExecutionNotFoundError);
+        const err = result.left as WorkflowExecutionNotFoundError;
         expect(err.workflowId).toBe("test-123");
         expect(err.runId).toBe("run-1");
       }
@@ -1133,14 +1314,16 @@ describe("TypedClient", () => {
       };
       mockWorkflow.getHandle.mockReturnValue(handle);
 
-      const handleResult = await typedClient.getHandle("testWorkflow", "test-123");
-      if (!handleResult.isOk()) throw new Error("getHandle should succeed");
-      const result = await handleResult.value.result();
+      const handleResult = await Effect.runPromise(
+        Effect.either(typedClient.getHandle("testWorkflow", "test-123")),
+      );
+      if (!Either.isRight(handleResult)) throw new Error("getHandle should succeed");
+      const result = await Effect.runPromise(Effect.either(handleResult.right.result()));
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowFailedError);
-        const err = result.error as WorkflowFailedError;
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowFailedError);
+        const err = result.left as WorkflowFailedError;
         expect(err.workflowId).toBe("test-123");
         // The inner cause is forwarded, not Temporal's wrapper.
         expect(err.cause).toBe(innerFailure);
@@ -1170,14 +1353,16 @@ describe("TypedClient", () => {
       };
       mockWorkflow.getHandle.mockReturnValue(handle);
 
-      const handleResult = await typedClient.getHandle("testWorkflow", "test-123");
-      if (!handleResult.isOk()) throw new Error("getHandle should succeed");
-      const result = await handleResult.value.cancel();
+      const handleResult = await Effect.runPromise(
+        Effect.either(typedClient.getHandle("testWorkflow", "test-123")),
+      );
+      if (!Either.isRight(handleResult)) throw new Error("getHandle should succeed");
+      const result = await Effect.runPromise(Effect.either(handleResult.right.cancel()));
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowExecutionNotFoundError);
-        const err = result.error as WorkflowExecutionNotFoundError;
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowExecutionNotFoundError);
+        const err = result.left as WorkflowExecutionNotFoundError;
         // Fallback applied: the handle's workflowId rather than the
         // empty string from Temporal's error.
         expect(err.workflowId).toBe("test-123");
@@ -1200,13 +1385,15 @@ describe("TypedClient", () => {
       };
       mockWorkflow.getHandle.mockReturnValue(handle);
 
-      const handleResult = await typedClient.getHandle("testWorkflow", "test-123");
-      if (!handleResult.isOk()) throw new Error("getHandle should succeed");
-      const result = await handleResult.value.terminate("done");
+      const handleResult = await Effect.runPromise(
+        Effect.either(typedClient.getHandle("testWorkflow", "test-123")),
+      );
+      if (!Either.isRight(handleResult)) throw new Error("getHandle should succeed");
+      const result = await Effect.runPromise(Effect.either(handleResult.right.terminate("done")));
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowExecutionNotFoundError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowExecutionNotFoundError);
       }
     });
 
@@ -1226,13 +1413,17 @@ describe("TypedClient", () => {
       };
       mockWorkflow.getHandle.mockReturnValue(handle);
 
-      const handleResult = await typedClient.getHandle("testWorkflow", "test-123");
-      if (!handleResult.isOk()) throw new Error("getHandle should succeed");
-      const result = await handleResult.value.signals.updateProgress([50]);
+      const handleResult = await Effect.runPromise(
+        Effect.either(typedClient.getHandle("testWorkflow", "test-123")),
+      );
+      if (!Either.isRight(handleResult)) throw new Error("getHandle should succeed");
+      const result = await Effect.runPromise(
+        Effect.either(handleResult.right.signals.updateProgress([50])),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowExecutionNotFoundError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowExecutionNotFoundError);
       }
     });
 
@@ -1252,13 +1443,15 @@ describe("TypedClient", () => {
       };
       mockWorkflow.getHandle.mockReturnValue(handle);
 
-      const handleResult = await typedClient.getHandle("testWorkflow", "test-123");
-      if (!handleResult.isOk()) throw new Error("getHandle should succeed");
-      const result = await handleResult.value.describe();
+      const handleResult = await Effect.runPromise(
+        Effect.either(typedClient.getHandle("testWorkflow", "test-123")),
+      );
+      if (!Either.isRight(handleResult)) throw new Error("getHandle should succeed");
+      const result = await Effect.runPromise(Effect.either(handleResult.right.describe()));
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        const err = result.error as WorkflowExecutionNotFoundError;
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        const err = result.left as WorkflowExecutionNotFoundError;
         expect(err).toBeInstanceOf(WorkflowExecutionNotFoundError);
         expect(err.runId).toBe("run-xyz");
       }

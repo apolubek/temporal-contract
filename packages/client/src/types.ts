@@ -1,5 +1,5 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import type { ResultAsync } from "neverthrow";
+import type { Effect } from "effect";
 import type {
   AnySchema,
   ActivityDefinition,
@@ -49,27 +49,27 @@ export type ClientInferActivity<TActivity extends ActivityDefinition> = (
 
 /**
  * Infer signal handler signature from client perspective
- * Client sends z.output and returns ResultAsync<void, Error>
+ * Client sends z.output and returns Effect<void, Error>
  */
 export type ClientInferSignal<TSignal extends SignalDefinition> = (
   args: ClientInferInput<TSignal>,
-) => ResultAsync<void, Error>;
+) => Effect.Effect<void, Error>;
 
 /**
  * Infer query handler signature from client perspective
- * Client sends z.output and receives z.input wrapped in ResultAsync<T, Error>
+ * Client sends z.output and receives z.input wrapped in Effect<T, Error>
  */
 export type ClientInferQuery<TQuery extends QueryDefinition> = (
   args: ClientInferInput<TQuery>,
-) => ResultAsync<ClientInferOutput<TQuery>, Error>;
+) => Effect.Effect<ClientInferOutput<TQuery>, Error>;
 
 /**
  * Infer update handler signature from client perspective
- * Client sends z.output and receives z.input wrapped in ResultAsync<T, Error>
+ * Client sends z.output and receives z.input wrapped in Effect<T, Error>
  */
 export type ClientInferUpdate<TUpdate extends UpdateDefinition> = (
   args: ClientInferInput<TUpdate>,
-) => ResultAsync<ClientInferOutput<TUpdate>, Error>;
+) => Effect.Effect<ClientInferOutput<TUpdate>, Error>;
 
 /**
  * CLIENT PERSPECTIVE - Contract-level types

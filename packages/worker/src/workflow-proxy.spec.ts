@@ -8,10 +8,12 @@
  * (default ⊕ override).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import type { ActivityOptions } from "@temporalio/workflow";
 import type { ActivityDefinition } from "@temporal-contract/contract";
 import { defineActivity, defineContract, defineWorkflow } from "@temporal-contract/contract";
+
+const ss = Schema.standardSchemaV1;
 
 const proxyCalls: ActivityOptions[] = [];
 
@@ -22,9 +24,6 @@ vi.mock("@temporalio/workflow", async () => {
     ...actual,
     proxyActivities: (options: ActivityOptions) => {
       proxyCalls.push(options);
-      // Return a Proxy that synthesizes a no-op function for any property
-      // access. `buildRawActivitiesProxy` will read one property per activity
-      // name and store the resulting function.
       return new Proxy({} as Record<string, (...args: unknown[]) => Promise<unknown>>, {
         get:
           (_target, prop) =>
@@ -40,8 +39,10 @@ vi.mock("@temporalio/workflow", async () => {
 const { buildRawActivitiesProxy } = await import("./internal.js");
 const { declareWorkflow } = await import("./workflow.js");
 
-const activityDef = (input: z.ZodTypeAny, output: z.ZodTypeAny): ActivityDefinition =>
-  ({ input, output }) as unknown as ActivityDefinition;
+const activityDef = (
+  input: Schema.Schema.AnyNoContext,
+  output: Schema.Schema.AnyNoContext,
+): ActivityDefinition => ({ input, output }) as unknown as ActivityDefinition;
 
 describe("buildRawActivitiesProxy", () => {
   afterEach(() => {
@@ -49,27 +50,22 @@ describe("buildRawActivitiesProxy", () => {
   });
 
   it("makes a single proxyActivities call when no override is provided (fast path)", () => {
-    // Regression: previously this path made one proxyActivities call per
-    // activity name. The optimized path delegates everything to one default
-    // proxy, matching the original (pre-`activityOptionsByName`) behavior.
     const def: Record<string, ActivityDefinition> = {
-      a: activityDef(z.object({}), z.object({})),
-      b: activityDef(z.object({}), z.object({})),
+      a: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
+      b: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
     };
     const defaults: ActivityOptions = { startToCloseTimeout: "1 minute" };
 
     const result = buildRawActivitiesProxy(def, undefined, defaults, undefined);
 
-    // Exactly one proxyActivities call, with the default options.
     expect(proxyCalls).toEqual([defaults]);
-    // Lookups by name still work — the returned object is the proxy itself.
     expect(typeof result["a"]).toBe("function");
     expect(typeof result["b"]).toBe("function");
   });
 
   it("treats an empty overrides object as the fast path", () => {
     const def: Record<string, ActivityDefinition> = {
-      a: activityDef(z.object({}), z.object({})),
+      a: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
     };
     const defaults: ActivityOptions = { startToCloseTimeout: "1 minute" };
 
@@ -80,8 +76,8 @@ describe("buildRawActivitiesProxy", () => {
 
   it("shallow-merges per-activity overrides over the defaults", () => {
     const def: Record<string, ActivityDefinition> = {
-      fast: activityDef(z.object({}), z.object({})),
-      slow: activityDef(z.object({}), z.object({})),
+      fast: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
+      slow: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
     };
     const defaults: ActivityOptions = {
       startToCloseTimeout: "1 minute",
@@ -96,7 +92,6 @@ describe("buildRawActivitiesProxy", () => {
 
     buildRawActivitiesProxy(def, undefined, defaults, overrides);
 
-    // One default proxy + one override proxy — not one per activity name.
     expect(proxyCalls).toEqual([
       defaults,
       { startToCloseTimeout: "10 minutes", retry: { maximumAttempts: 10 } },
@@ -104,11 +99,8 @@ describe("buildRawActivitiesProxy", () => {
   });
 
   it("override fields replace default fields without deep-merging", () => {
-    // Override's `retry` block fully replaces the default's. This matches
-    // Temporal's single-options-per-`proxyActivities`-call semantics —
-    // there is no nested merge.
     const def: Record<string, ActivityDefinition> = {
-      slow: activityDef(z.object({}), z.object({})),
+      slow: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
     };
     const defaults: ActivityOptions = {
       startToCloseTimeout: "1 minute",
@@ -124,15 +116,15 @@ describe("buildRawActivitiesProxy", () => {
       defaults,
       {
         startToCloseTimeout: "1 minute",
-        retry: { maximumAttempts: 10 }, // initialInterval is gone — shallow merge
+        retry: { maximumAttempts: 10 },
       },
     ]);
   });
 
   it("override path: name lookup returns the override proxy for overridden names and falls back to default for the rest", () => {
     const def: Record<string, ActivityDefinition> = {
-      fast: activityDef(z.object({}), z.object({})),
-      slow: activityDef(z.object({}), z.object({})),
+      fast: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
+      slow: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
     };
     const defaults: ActivityOptions = { startToCloseTimeout: "1 minute" };
     const overrides = {
@@ -141,20 +133,13 @@ describe("buildRawActivitiesProxy", () => {
 
     const result = buildRawActivitiesProxy(def, undefined, defaults, overrides);
 
-    // Both names resolve to functions — `fast` via the default proxy
-    // fallback, `slow` via the override proxy. The returned Proxy makes the
-    // distinction transparent to downstream code.
     expect(typeof result["fast"]).toBe("function");
     expect(typeof result["slow"]).toBe("function");
   });
 
   it("rejects override keys that don't match any declared activity", () => {
-    // A typo in `activityOptionsByName` is caught by the type system at
-    // declaration sites, but a raw call (or a stale options bag from a
-    // renamed activity) shouldn't silently spin up a proxy for a name that
-    // can never be invoked. Surface a clear error instead.
     const def: Record<string, ActivityDefinition> = {
-      knownActivity: activityDef(z.object({}), z.object({})),
+      knownActivity: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
     };
     expect(() =>
       buildRawActivitiesProxy(
@@ -170,10 +155,10 @@ describe("buildRawActivitiesProxy", () => {
 
   it("merges workflow-local and global activities into one lookup space", () => {
     const workflowDefs: Record<string, ActivityDefinition> = {
-      local: activityDef(z.object({}), z.object({})),
+      local: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
     };
     const globalDefs: Record<string, ActivityDefinition> = {
-      global: activityDef(z.object({}), z.object({})),
+      global: activityDef(ss(Schema.Struct({})), ss(Schema.Struct({}))),
     };
     const defaults: ActivityOptions = { startToCloseTimeout: "30 seconds" };
 
@@ -185,22 +170,14 @@ describe("buildRawActivitiesProxy", () => {
 });
 
 describe("declareWorkflow hoists proxyActivities to declaration time", () => {
-  // Temporal SDK docs are explicit that `proxyActivities` is intended for
-  // module-scope use — it registers stub functions and may carry bookkeeping
-  // (validator pre-registration, payload-converter caching) that breaks if
-  // re-invoked on every workflow run. Previously `buildRawActivitiesProxy`
-  // (and therefore `proxyActivities`) was called inside the closure returned
-  // from `declareWorkflow`, which Temporal invokes for every workflow start.
-  // This test pins the new behaviour: the proxy is built exactly once at
-  // `declareWorkflow` declaration time and re-used across every invocation.
   const hoistContract = defineContract({
     taskQueue: "hoist-q",
     workflows: {
       probe: defineWorkflow({
-        input: z.object({ x: z.number() }),
-        output: z.object({ ok: z.boolean() }),
+        input: ss(Schema.Struct({ x: Schema.Number })),
+        output: ss(Schema.Struct({ ok: Schema.Boolean })),
         activities: {
-          touch: defineActivity({ input: z.object({}), output: z.object({}) }),
+          touch: defineActivity({ input: ss(Schema.Struct({})), output: ss(Schema.Struct({})) }),
         },
       }),
     },
@@ -220,11 +197,8 @@ describe("declareWorkflow hoists proxyActivities to declaration time", () => {
       implementation: async () => ({ ok: true }),
     });
 
-    // After declaration, proxyActivities should already have run exactly once.
     expect(proxyCalls).toHaveLength(1);
 
-    // Multiple invocations must not trigger additional proxyActivities calls —
-    // the proxy is shared, matching the SDK's documented module-scope contract.
     await handler({ x: 1 });
     await handler({ x: 2 });
     await handler({ x: 3 });
@@ -238,8 +212,8 @@ describe("declareWorkflow hoists proxyActivities to declaration time", () => {
       taskQueue: "no-act-q",
       workflows: {
         probe: defineWorkflow({
-          input: z.object({ x: z.number() }),
-          output: z.object({ ok: z.boolean() }),
+          input: ss(Schema.Struct({ x: Schema.Number })),
+          output: ss(Schema.Struct({ ok: Schema.Boolean })),
         }),
       },
     });

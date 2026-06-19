@@ -9,11 +9,12 @@ import {
 import { activities } from "./application/activities.js";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { z } from "zod";
+import type { Schema } from "effect";
+import { Effect, Either } from "effect";
 import { paymentAdapter } from "./dependencies.js";
 import { Client } from "@temporalio/client";
 
-type Order = z.infer<typeof OrderSchema>;
+type Order = Schema.Schema.Type<typeof OrderSchema>;
 
 const it = baseIt.extend<{
   worker: Worker;
@@ -88,15 +89,19 @@ describe("Order Processing Workflow - Integration Tests", () => {
     };
 
     // WHEN
-    const result = await client.executeWorkflow("processOrder", {
-      workflowId: order.orderId,
-      args: order,
-    });
+    const result = await Effect.runPromise(
+      Effect.either(
+        client.executeWorkflow("processOrder", {
+          workflowId: order.orderId,
+          args: order,
+        }),
+      ),
+    );
 
     // THEN
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toEqual({
+    expect(Either.isRight(result)).toBe(true);
+    if (Either.isRight(result)) {
+      expect(result.right).toEqual({
         orderId: order.orderId,
         status: "completed",
         transactionId: expect.any(String),
@@ -121,21 +126,25 @@ describe("Order Processing Workflow - Integration Tests", () => {
     };
 
     // WHEN
-    const handleResult = await client.startWorkflow("processOrder", {
-      workflowId: order.orderId,
-      args: order,
-    });
+    const handleResult = await Effect.runPromise(
+      Effect.either(
+        client.startWorkflow("processOrder", {
+          workflowId: order.orderId,
+          args: order,
+        }),
+      ),
+    );
 
     // THEN
-    expect(handleResult.isOk()).toBe(true);
-    if (!handleResult.isOk()) throw new Error("Expected Ok result");
-    const handle = handleResult.value;
+    expect(Either.isRight(handleResult)).toBe(true);
+    if (!Either.isRight(handleResult)) throw new Error("Expected Right result");
+    const handle = handleResult.right;
     expect(handle.workflowId).toBe(order.orderId);
 
-    const result = await handle.result();
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toEqual({
+    const result = await Effect.runPromise(Effect.either(handle.result()));
+    expect(Either.isRight(result)).toBe(true);
+    if (Either.isRight(result)) {
+      expect(result.right).toEqual({
         orderId: order.orderId,
         status: "completed",
         transactionId: expect.any(String),
@@ -160,23 +169,27 @@ describe("Order Processing Workflow - Integration Tests", () => {
     };
 
     // WHEN
-    await client.startWorkflow("processOrder", {
-      workflowId: order.orderId,
-      args: order,
-    });
+    await Effect.runPromise(
+      client.startWorkflow("processOrder", {
+        workflowId: order.orderId,
+        args: order,
+      }),
+    );
 
     // THEN
-    const handleResult = await client.getHandle("processOrder", order.orderId);
+    const handleResult = await Effect.runPromise(
+      Effect.either(client.getHandle("processOrder", order.orderId)),
+    );
 
-    expect(handleResult.isOk()).toBe(true);
-    if (!handleResult.isOk()) throw new Error("Expected Ok result");
-    const handle = handleResult.value;
+    expect(Either.isRight(handleResult)).toBe(true);
+    if (!Either.isRight(handleResult)) throw new Error("Expected Right result");
+    const handle = handleResult.right;
     expect(handle.workflowId).toBe(order.orderId);
 
-    const result = await handle.result();
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toEqual({
+    const result = await Effect.runPromise(Effect.either(handle.result()));
+    expect(Either.isRight(result)).toBe(true);
+    if (Either.isRight(result)) {
+      expect(result.right).toEqual({
         orderId: order.orderId,
         status: "completed",
         transactionId: expect.any(String),
@@ -201,25 +214,29 @@ describe("Order Processing Workflow - Integration Tests", () => {
     };
 
     // WHEN
-    const handleResult = await client.startWorkflow("processOrder", {
-      workflowId: order.orderId,
-      args: order,
-    });
+    const handleResult = await Effect.runPromise(
+      Effect.either(
+        client.startWorkflow("processOrder", {
+          workflowId: order.orderId,
+          args: order,
+        }),
+      ),
+    );
 
     // THEN
-    expect(handleResult.isOk()).toBe(true);
-    if (!handleResult.isOk()) throw new Error("Expected Ok result");
-    const handle = handleResult.value;
+    expect(Either.isRight(handleResult)).toBe(true);
+    if (!Either.isRight(handleResult)) throw new Error("Expected Right result");
+    const handle = handleResult.right;
 
-    const describeResult = await handle.describe();
-    expect(describeResult.isOk()).toBe(true);
-    if (describeResult.isOk()) {
-      expect(describeResult.value).toEqual(
+    const describeResult = await Effect.runPromise(Effect.either(handle.describe()));
+    expect(Either.isRight(describeResult)).toBe(true);
+    if (Either.isRight(describeResult)) {
+      expect(describeResult.right).toEqual(
         expect.objectContaining({ workflowId: order.orderId, type: "processOrder" }),
       );
     }
 
-    await handle.result();
+    await Effect.runPromise(handle.result());
   });
 
   it("should validate input data with Zod", async ({ client }) => {
@@ -238,16 +255,20 @@ describe("Order Processing Workflow - Integration Tests", () => {
     };
 
     // WHEN
-    const execution = await client.executeWorkflow("processOrder", {
-      workflowId: invalidOrder.orderId,
-      args: invalidOrder as Order,
-    });
+    const execution = await Effect.runPromise(
+      Effect.either(
+        client.executeWorkflow("processOrder", {
+          workflowId: invalidOrder.orderId,
+          args: invalidOrder as Order,
+        }),
+      ),
+    );
 
     // THEN
-    expect(execution.isErr()).toBe(true);
-    if (execution.isErr()) {
-      expect(execution.error).toBeInstanceOf(WorkflowValidationError);
-      const validationError = execution.error as WorkflowValidationError;
+    expect(Either.isLeft(execution)).toBe(true);
+    if (Either.isLeft(execution)) {
+      expect(execution.left).toBeInstanceOf(WorkflowValidationError);
+      const validationError = execution.left as WorkflowValidationError;
       expect(validationError.workflowName).toBe("processOrder");
       expect(validationError.direction).toBe("input");
       expect(validationError.issues).toEqual([
@@ -283,15 +304,19 @@ describe("Order Processing Workflow - Integration Tests", () => {
     };
 
     // WHEN
-    const result = await client.executeWorkflow("processOrder", {
-      workflowId: order.orderId,
-      args: order,
-    });
+    const result = await Effect.runPromise(
+      Effect.either(
+        client.executeWorkflow("processOrder", {
+          workflowId: order.orderId,
+          args: order,
+        }),
+      ),
+    );
 
     // THEN - Should return failed status
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toEqual({
+    expect(Either.isRight(result)).toBe(true);
+    if (Either.isRight(result)) {
+      expect(result.right).toEqual({
         status: "failed",
         errorCode: "PAYMENT_FAILED",
         failureReason: "Payment was declined",

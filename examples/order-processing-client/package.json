@@ -11,10 +11,10 @@
     "@temporal-contract/client": "workspace:*",
     "@temporal-contract/sample-order-processing-contract": "workspace:*",
     "@temporalio/client": "catalog:",
+    "effect": "catalog:",
     "pino": "catalog:",
     "pino-pretty": "catalog:",
-    "ts-pattern": "catalog:",
-    "zod": "catalog:"
+    "ts-pattern": "catalog:"
   },
   "devDependencies": {
     "@temporal-contract/tsconfig": "workspace:*",

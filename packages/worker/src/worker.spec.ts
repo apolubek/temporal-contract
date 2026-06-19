@@ -1,8 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import type { ContractDefinition } from "@temporal-contract/contract";
 import { createWorker, workflowsPathFromURL } from "./worker.js";
 import { NativeConnection, Worker } from "@temporalio/worker";
+
+const ss = Schema.standardSchemaV1;
 
 // Mock @temporalio/worker
 vi.mock("@temporalio/worker", () => ({
@@ -26,8 +28,8 @@ describe("Worker Entry Point", () => {
         taskQueue: "test-queue",
         workflows: {
           testWorkflow: {
-            input: z.object({ value: z.string() }),
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.Struct({ value: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
         },
       } satisfies ContractDefinition;
@@ -61,8 +63,8 @@ describe("Worker Entry Point", () => {
         taskQueue: "my-queue",
         workflows: {
           testWorkflow: {
-            input: z.object({ value: z.string() }),
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.Struct({ value: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
         },
       } satisfies ContractDefinition;
@@ -96,8 +98,8 @@ describe("Worker Entry Point", () => {
         taskQueue: "test-queue",
         workflows: {
           testWorkflow: {
-            input: z.object({ value: z.string() }),
-            output: z.object({ result: z.string() }),
+            input: ss(Schema.Struct({ value: Schema.String })),
+            output: ss(Schema.Struct({ result: Schema.String })),
           },
         },
       } satisfies ContractDefinition;
@@ -129,40 +131,31 @@ describe("Worker Entry Point", () => {
 
   describe("workflowsPathFromURL", () => {
     it("should resolve a relative .js path against the base URL", () => {
-      // GIVEN
       const baseURL = "file:///home/user/project/worker.js";
       const relativePath = "./workflows.js";
 
-      // WHEN
       const result = workflowsPathFromURL(baseURL, relativePath);
 
-      // THEN
       expect(result).toContain("workflows");
       expect(result).toContain(".js");
     });
 
     it("should resolve a relative .ts path against the base URL", () => {
-      // GIVEN
       const baseURL = "file:///home/user/project/worker.ts";
       const relativePath = "./workflows.ts";
 
-      // WHEN
       const result = workflowsPathFromURL(baseURL, relativePath);
 
-      // THEN
       expect(result).toContain("workflows");
       expect(result).toContain(".ts");
     });
 
     it("should resolve path without extension when caller omits it", () => {
-      // GIVEN
       const baseURL = "file:///home/user/project/worker.js";
       const relativePath = "./workflows";
 
-      // WHEN
       const result = workflowsPathFromURL(baseURL, relativePath);
 
-      // THEN
       expect(result).toBe("/home/user/project/workflows");
     });
   });

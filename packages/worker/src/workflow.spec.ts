@@ -8,20 +8,22 @@
  * string lookup is sidestepped) would hit an empty workflow type.
  */
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import { defineContract, defineWorkflow } from "@temporal-contract/contract";
 import { declareWorkflow } from "./workflow.js";
+
+const ss = Schema.standardSchemaV1;
 
 const contract = defineContract({
   taskQueue: "tq",
   workflows: {
     processOrder: defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
     }),
     cancelOrder: defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
     }),
   },
 });

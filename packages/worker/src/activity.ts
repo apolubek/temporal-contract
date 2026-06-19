@@ -1,9 +1,8 @@
 // Entry point for activity implementations.
 //
-// Activities run *outside* the workflow sandbox, so they use neverthrow's
-// `ResultAsync` directly. Workflow code (see workflow.ts) uses the same
-// neverthrow API — neverthrow's evaluation is compatible with Temporal's
-// deterministic replay machinery.
+// Activities run *outside* the workflow sandbox, so they use Effect's
+// `Effect.Effect` directly. Workflow code (see workflow.ts) remains on
+// neverthrow (Phase 1 boundary).
 //
 // Errors flow through Temporal's `ApplicationFailure` (re-exported from
 // `@temporalio/common`) — it's the SDK's first-class failure shape, so we
@@ -11,7 +10,7 @@
 // `nonRetryable`, `type`, `details`, and `category` natively, and survives
 // the activity → workflow serialization boundary unchanged.
 import { ActivityDefinition, ContractDefinition } from "@temporal-contract/contract";
-import type { ResultAsync } from "neverthrow";
+import { Effect, Exit, Cause, Option } from "effect";
 import { ApplicationFailure } from "@temporalio/common";
 import { WorkerInferInput, WorkerInferOutput } from "./types.js";
 import {
@@ -32,17 +31,17 @@ export {
 export { ApplicationFailure } from "@temporalio/common";
 
 /**
- * Activity implementation using neverthrow's `ResultAsync`.
+ * Activity implementation using Effect's `Effect.Effect`.
  *
- * Returns `ResultAsync<Output, ApplicationFailure>` for explicit error
- * handling instead of throwing. The wrapper rethrows `err()` payloads at
- * the activity boundary; Temporal recognizes `ApplicationFailure` natively
- * and applies the configured retry policy (with `nonRetryable: true`
- * opting an instance out per-call).
+ * Returns `Effect.Effect<Output, ApplicationFailure>` for explicit error
+ * handling instead of throwing. The wrapper runs the Effect and rethrows
+ * `Effect.fail(...)` payloads at the activity boundary; Temporal recognizes
+ * `ApplicationFailure` natively and applies the configured retry policy
+ * (with `nonRetryable: true` opting an instance out per-call).
  */
-type ResultActivityImplementation<TActivity extends ActivityDefinition> = (
+type EffectActivityImplementation<TActivity extends ActivityDefinition> = (
   args: WorkerInferInput<TActivity>,
-) => ResultAsync<WorkerInferOutput<TActivity>, ApplicationFailure>;
+) => Effect.Effect<WorkerInferOutput<TActivity>, ApplicationFailure>;
 
 /**
  * Map of all activity implementations for a contract (global + all workflow-specific).
@@ -67,10 +66,10 @@ type ResultActivityImplementation<TActivity extends ActivityDefinition> = (
  * In short: write nested (mirror the contract); the wrapper flattens
  * for Temporal.
  */
-type ContractResultActivitiesImplementations<TContract extends ContractDefinition> =
+type ContractEffectActivitiesImplementations<TContract extends ContractDefinition> =
   // Global activities
   (TContract["activities"] extends Record<string, ActivityDefinition>
-    ? ResultActivitiesImplementations<TContract["activities"]>
+    ? EffectActivitiesImplementations<TContract["activities"]>
     : {}) &
     // All workflow-specific activities merged
     {
@@ -78,12 +77,12 @@ type ContractResultActivitiesImplementations<TContract extends ContractDefinitio
         string,
         ActivityDefinition
       >
-        ? ResultActivitiesImplementations<TContract["workflows"][TWorkflow]["activities"]>
+        ? EffectActivitiesImplementations<TContract["workflows"][TWorkflow]["activities"]>
         : {};
     };
 
-type ResultActivitiesImplementations<TActivities extends Record<string, ActivityDefinition>> = {
-  [K in keyof TActivities]: ResultActivityImplementation<TActivities[K]>;
+type EffectActivitiesImplementations<TActivities extends Record<string, ActivityDefinition>> = {
+  [K in keyof TActivities]: EffectActivityImplementation<TActivities[K]>;
 };
 
 /**
@@ -91,7 +90,7 @@ type ResultActivitiesImplementations<TActivities extends Record<string, Activity
  */
 type DeclareActivitiesHandlerOptions<TContract extends ContractDefinition> = {
   contract: TContract;
-  activities: ContractResultActivitiesImplementations<TContract>;
+  activities: ContractEffectActivitiesImplementations<TContract>;
 };
 
 type ActivityImplementation<TActivity extends ActivityDefinition> = (
@@ -113,7 +112,7 @@ type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) exten
  *
  * Flat shape: every activity (global + all workflow-local) lives at the
  * root of the returned map. See the doc comment on
- * {@link ContractResultActivitiesImplementations} for why the input you
+ * {@link ContractEffectActivitiesImplementations} for why the input you
  * write is nested by workflow while this output is flat.
  */
 export type ActivitiesHandler<TContract extends ContractDefinition> =
@@ -138,8 +137,8 @@ export type ActivitiesHandler<TContract extends ContractDefinition> =
  *
  * This wraps all activity implementations with:
  * - Validation at network boundaries
- * - `ResultAsync<T, ApplicationFailure>` pattern for explicit error handling
- * - Automatic conversion from Result to Promise (throwing on Error)
+ * - `Effect.Effect<T, ApplicationFailure>` pattern for explicit error handling
+ * - Automatic conversion from Effect to Promise (throwing on failure)
  *
  * TypeScript ensures ALL activities (global + workflow-specific) are implemented.
  *
@@ -148,17 +147,17 @@ export type ActivitiesHandler<TContract extends ContractDefinition> =
  * @example
  * ```ts
  * import { declareActivitiesHandler, ApplicationFailure } from '@temporal-contract/worker/activity';
- * import { ResultAsync, errAsync, okAsync } from 'neverthrow';
+ * import { Effect } from 'effect';
  * import myContract from './contract';
  *
  * export const activities = declareActivitiesHandler({
  *   contract: myContract,
  *   activities: {
- *     // Activity returns ResultAsync instead of throwing.
+ *     // Activity returns Effect instead of throwing.
  *     sendEmail: (args) =>
- *       ResultAsync.fromPromise(
- *         emailService.send(args),
- *         (error) =>
+ *       Effect.tryPromise({
+ *         try: () => emailService.send(args),
+ *         catch: (error) =>
  *           // Wrap technical errors in ApplicationFailure. `nonRetryable`
  *           // is per-instance: set it to true on permanent failures so
  *           // Temporal stops retrying immediately.
@@ -168,7 +167,7 @@ export type ActivitiesHandler<TContract extends ContractDefinition> =
  *             nonRetryable: false,
  *             cause: error instanceof Error ? error : undefined,
  *           }),
- *       ).map(() => ({ sent: true })),
+ *       }).pipe(Effect.map(() => ({ sent: true }))),
  *   },
  * });
  *
@@ -184,9 +183,9 @@ export type ActivitiesHandler<TContract extends ContractDefinition> =
  *
  * @remarks
  * The wrapper accepts implementations in the
- * `ResultAsync<T, ApplicationFailure>` shape and produces ordinary
- * Promise-returning Temporal handlers (`err(...)` → thrown
- * `ApplicationFailure`; `ok(...)` → output validated against the
+ * `Effect.Effect<T, ApplicationFailure>` shape and produces ordinary
+ * Promise-returning Temporal handlers (`Effect.fail(...)` → thrown
+ * `ApplicationFailure`; `Effect.succeed(...)` → output validated against the
  * contract and resolved). It does **not** hide Temporal's
  * `@temporalio/activity` runtime: inside the body you can still call
  * `Context.current()` from `@temporalio/activity` to access heartbeats
@@ -207,7 +206,7 @@ export function declareActivitiesHandler<TContract extends ContractDefinition>(
   function makeWrapped(
     activityName: string,
     activityDef: ActivityDefinition,
-    activityImpl: (args: unknown) => ResultAsync<unknown, ApplicationFailure>,
+    activityImpl: (args: unknown) => Effect.Effect<unknown, ApplicationFailure>,
   ) {
     return async (...args: unknown[]) => {
       const input = extractHandlerInput(args);
@@ -218,23 +217,34 @@ export function declareActivitiesHandler<TContract extends ContractDefinition>(
         throw new ActivityInputValidationError(activityName, inputResult.issues);
       }
 
-      // Execute neverthrow activity (returns ResultAsync<T, ApplicationFailure>);
-      // awaiting yields a Result<T, ApplicationFailure>.
-      const result = await activityImpl(inputResult.value);
+      // Run the Effect, capturing success and failure in an Exit without
+      // letting Effect wrap thrown values in a FiberFailure — that would lose
+      // the ApplicationFailure instance identity (nonRetryable, type, cause).
+      const exit = await Effect.runPromiseExit(activityImpl(inputResult.value));
 
-      // Process result: validate output or throw error
-      if (result.isOk()) {
+      if (Exit.isSuccess(exit)) {
         // Validate output on success
-        const outputResult = await activityDef.output["~standard"].validate(result.value);
+        const outputResult = await activityDef.output["~standard"].validate(exit.value);
         if (outputResult.issues) {
           throw new ActivityOutputValidationError(activityName, outputResult.issues);
         }
         return outputResult.value;
       } else {
-        // Convert err(...) payload to thrown ApplicationFailure for Temporal.
-        // Temporal recognizes this class natively and applies the
-        // configured retry policy (honoring `nonRetryable: true`).
-        throw result.error;
+        // Extract the typed ApplicationFailure from the Cause, preserving its
+        // instance identity so Temporal can honour nonRetryable, type, and cause.
+        const failOpt = Cause.failureOption(exit.cause);
+        if (Option.isSome(failOpt)) {
+          // Typed failure path: throw the ApplicationFailure instance unchanged.
+          throw failOpt.value;
+        }
+        // Defect path: an unexpected throw inside the Effect (not Effect.fail).
+        // Wrap in ApplicationFailure so Temporal still gets a recognisable error.
+        const defect = Cause.squash(exit.cause);
+        throw ApplicationFailure.create({
+          type: "UNEXPECTED_ACTIVITY_ERROR",
+          message: defect instanceof Error ? defect.message : String(defect),
+          ...(defect instanceof Error ? { cause: defect } : {}),
+        });
       }
     };
   }
@@ -256,7 +266,7 @@ export function declareActivitiesHandler<TContract extends ContractDefinition>(
       (wrappedActivities as Record<string, unknown>)[activityName] = makeWrapped(
         activityName,
         activityDef,
-        impl as (args: unknown) => ResultAsync<unknown, ApplicationFailure>,
+        impl as (args: unknown) => Effect.Effect<unknown, ApplicationFailure>,
       );
     }
   }
@@ -287,7 +297,7 @@ export function declareActivitiesHandler<TContract extends ContractDefinition>(
         (wrappedActivities as Record<string, unknown>)[activityName] = makeWrapped(
           `${workflowName}.${activityName}`,
           activityDef,
-          impl as (args: unknown) => ResultAsync<unknown, ApplicationFailure>,
+          impl as (args: unknown) => Effect.Effect<unknown, ApplicationFailure>,
         );
       }
     }

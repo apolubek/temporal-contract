@@ -1,4 +1,5 @@
-import { z } from "zod";
+import { Either, ParseResult, Schema } from "effect";
+import { ArrayFormatter } from "effect/ParseResult";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type {
   ActivityDefinition,
@@ -275,15 +276,86 @@ export function defineWorkflow<TWorkflow extends AnyWorkflowDefinition>(
  * });
  * ```
  */
+
+const IDENTIFIER_RE = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/;
+
+/**
+ * Pre-decode check: validates that all names (workflow, activity, signal, query,
+ * update keys) are valid JS identifiers. Required because Effect's Schema.Record
+ * silently drops keys failing the key schema rather than surfacing a parse error.
+ */
+function validateIdentifierKeys(definition: unknown): string | null {
+  if (typeof definition !== "object" || definition === null) return null;
+  const def = definition as Record<string, unknown>;
+
+  const checkKeys = (record: unknown, label: string): string | null => {
+    if (typeof record !== "object" || record === null) return null;
+    for (const key of Object.keys(record)) {
+      if (!IDENTIFIER_RE.test(key)) {
+        return `${label} "${key}" must be a valid JavaScript identifier`;
+      }
+    }
+    return null;
+  };
+
+  // Check workflow names
+  const workflows = def["workflows"];
+  const wfErr = checkKeys(workflows, "workflow");
+  if (wfErr) return wfErr;
+
+  // Check global activity names
+  const activities = def["activities"];
+  const actErr = checkKeys(activities, "activity");
+  if (actErr) return actErr;
+
+  // Check per-workflow nested names
+  if (typeof workflows === "object" && workflows !== null) {
+    for (const [, wf] of Object.entries(workflows as Record<string, unknown>)) {
+      if (typeof wf !== "object" || wf === null) continue;
+      const wfDef = wf as Record<string, unknown>;
+
+      const wfActErr = checkKeys(wfDef["activities"], "activity");
+      if (wfActErr) return wfActErr;
+
+      const sigErr = checkKeys(wfDef["signals"], "signal");
+      if (sigErr) return sigErr;
+
+      const qErr = checkKeys(wfDef["queries"], "query");
+      if (qErr) return qErr;
+
+      const upErr = checkKeys(wfDef["updates"], "update");
+      if (upErr) return upErr;
+    }
+  }
+
+  return null;
+}
+
 export function defineContract<TContract extends ContractDefinition>(
   definition: TContract,
 ): TContract {
-  // Validate entire contract structure with Zod (including activity conflicts)
-  const validationResult = contractValidationSchema.safeParse(definition);
+  // Pre-decode: validate all identifier keys before Schema.decodeUnknownEither,
+  // because Effect's Schema.Record silently drops keys that fail the key schema
+  // (rather than rejecting the whole input). We run a synchronous key check first
+  // so callers get the "must be a valid JavaScript identifier" error as expected.
+  const identifierError = validateIdentifierKeys(definition);
+  if (identifierError) {
+    throw new Error(`Contract validation failed: ${identifierError}`);
+  }
 
-  if (!validationResult.success) {
-    const cleanMessage = getCleanErrorMessage(validationResult.error);
+  const structResult = Schema.decodeUnknownEither(contractValidationSchema)(definition);
+
+  if (Either.isLeft(structResult)) {
+    const cleanMessage = getCleanErrorMessage(structResult.left);
     throw new Error(`Contract validation failed: ${cleanMessage}`);
+  }
+
+  // Post-decode business rule: activity name collisions cannot be expressed
+  // as single-issue Schema.filter, so they run as plain TS after structural
+  // validation succeeds.
+  const collisionErrors = checkActivityNameCollisions(definition);
+  if (collisionErrors.length > 0) {
+    throw new Error(`Contract validation failed: ${collisionErrors[0]}`);
   }
 
   return definition;
@@ -317,94 +389,82 @@ function isStandardSchema(value: unknown): value is StandardSchemaV1 {
  * Allows: letters, digits, underscore, dollar sign
  * Must start with: letter, underscore, or dollar sign
  */
-const identifierSchema = z
-  .string()
-  .min(1)
-  .regex(/^[a-zA-Z_$][a-zA-Z0-9_$]*$/, "must be a valid JavaScript identifier");
+const identifierSchema = Schema.String.pipe(
+  Schema.minLength(1),
+  Schema.pattern(/^[a-zA-Z_$][a-zA-Z0-9_$]*$/, {
+    message: () => "must be a valid JavaScript identifier",
+  }),
+);
 
 /**
- * Extract a clean, single-line error message from a Zod validation error.
+ * Extract a clean, single-line error message from an Effect ParseError.
  *
- * Uses `error.issues` directly (compatible with Zod v4+) rather than parsing
- * `error.message` as JSON, which was a Zod v3 implementation detail.
+ * ArrayFormatter flattens nested path errors (including record-key validation
+ * issues) into { path, message } entries — first message is surfaced.
  */
-function getCleanErrorMessage(error: z.ZodError): string {
-  const issues = error.issues;
-  if (!issues || issues.length === 0) {
+function getCleanErrorMessage(error: ParseResult.ParseError): string {
+  const issues = ArrayFormatter.formatErrorSync(error);
+  if (issues.length === 0) {
     return error.message;
   }
-
-  const firstIssue = issues[0];
-  if (!firstIssue) {
-    return error.message;
-  }
-
-  // For record key validation errors (invalid_key), surface the nested issue message
-  if (
-    firstIssue.code === "invalid_key" &&
-    "issues" in firstIssue &&
-    Array.isArray((firstIssue as { issues?: unknown[] }).issues) &&
-    (firstIssue as { issues: { message?: string }[] }).issues.length > 0
-  ) {
-    const nestedMessage = (firstIssue as { issues: { message?: string }[] }).issues[0]?.message;
-    if (nestedMessage) {
-      return nestedMessage;
-    }
-  }
-
-  return firstIssue.message ?? error.message;
+  const first = issues[0];
+  if (!first) return error.message;
+  // For nested path errors, ArrayFormatter already embeds path context
+  // in the message string, so surfacing first.message is equivalent to
+  // the old zod invalid_key branch.
+  return first.message;
 }
+
+const standardSchemaFilter = Schema.Unknown.pipe(
+  Schema.filter(isStandardSchema, {
+    message: () =>
+      "input must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
+  }),
+);
+
+const standardSchemaOutputFilter = Schema.Unknown.pipe(
+  Schema.filter(isStandardSchema, {
+    message: () =>
+      "output must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
+  }),
+);
 
 /**
  * Schema for validating activity definitions
  * Checks that input and output are Standard Schema compatible schemas
  */
-const activityDefinitionSchema = z.object({
-  input: z.custom<StandardSchemaV1>((val) => isStandardSchema(val), {
-    message: "input must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
-  }),
-  output: z.custom<StandardSchemaV1>((val) => isStandardSchema(val), {
-    message: "output must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
-  }),
+const activityDefinitionSchema = Schema.Struct({
+  input: standardSchemaFilter,
+  output: standardSchemaOutputFilter,
 });
 
 /**
  * Schema for validating signal definitions
  */
-const signalDefinitionSchema = z.object({
-  input: z.custom<StandardSchemaV1>((val) => isStandardSchema(val), {
-    message: "input must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
-  }),
+const signalDefinitionSchema = Schema.Struct({
+  input: standardSchemaFilter,
 });
 
 /**
  * Schema for validating query definitions
  */
-const queryDefinitionSchema = z.object({
-  input: z.custom<StandardSchemaV1>((val) => isStandardSchema(val), {
-    message: "input must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
-  }),
-  output: z.custom<StandardSchemaV1>((val) => isStandardSchema(val), {
-    message: "output must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
-  }),
+const queryDefinitionSchema = Schema.Struct({
+  input: standardSchemaFilter,
+  output: standardSchemaOutputFilter,
 });
 
 /**
  * Schema for validating update definitions
  */
-const updateDefinitionSchema = z.object({
-  input: z.custom<StandardSchemaV1>((val) => isStandardSchema(val), {
-    message: "input must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
-  }),
-  output: z.custom<StandardSchemaV1>((val) => isStandardSchema(val), {
-    message: "output must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
-  }),
+const updateDefinitionSchema = Schema.Struct({
+  input: standardSchemaFilter,
+  output: standardSchemaOutputFilter,
 });
 
 /**
  * Schema for validating search attribute definitions
  */
-const searchAttributeKindSchema = z.enum([
+const searchAttributeKindSchema = Schema.Literal(
   "TEXT",
   "KEYWORD",
   "INT",
@@ -412,83 +472,120 @@ const searchAttributeKindSchema = z.enum([
   "BOOL",
   "DATETIME",
   "KEYWORD_LIST",
-]);
+);
 
-const searchAttributeDefinitionSchema = z.object({
+const searchAttributeDefinitionSchema = Schema.Struct({
   kind: searchAttributeKindSchema,
 });
 
 /**
  * Schema for validating workflow definitions
  */
-const workflowDefinitionSchema = z.object({
-  input: z.custom<StandardSchemaV1>((val) => isStandardSchema(val), {
-    message: "input must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
-  }),
-  output: z.custom<StandardSchemaV1>((val) => isStandardSchema(val), {
-    message: "output must be a Standard Schema compatible schema (e.g., Zod, Valibot, ArkType)",
-  }),
-  activities: z.record(identifierSchema, activityDefinitionSchema).optional(),
-  signals: z.record(identifierSchema, signalDefinitionSchema).optional(),
-  queries: z.record(identifierSchema, queryDefinitionSchema).optional(),
-  updates: z.record(identifierSchema, updateDefinitionSchema).optional(),
-  searchAttributes: z.record(identifierSchema, searchAttributeDefinitionSchema).optional(),
+const workflowDefinitionSchema = Schema.Struct({
+  input: standardSchemaFilter,
+  output: standardSchemaOutputFilter,
+  activities: Schema.optionalWith(
+    Schema.Record({ key: identifierSchema, value: activityDefinitionSchema }),
+    { exact: true },
+  ),
+  signals: Schema.optionalWith(
+    Schema.Record({ key: identifierSchema, value: signalDefinitionSchema }),
+    { exact: true },
+  ),
+  queries: Schema.optionalWith(
+    Schema.Record({ key: identifierSchema, value: queryDefinitionSchema }),
+    { exact: true },
+  ),
+  updates: Schema.optionalWith(
+    Schema.Record({ key: identifierSchema, value: updateDefinitionSchema }),
+    { exact: true },
+  ),
+  searchAttributes: Schema.optionalWith(
+    Schema.Record({ key: identifierSchema, value: searchAttributeDefinitionSchema }),
+    { exact: true },
+  ),
 });
 
 /**
- * Schema for validating a contract definition structure
+ * Schema for validating a contract definition structure (structural rules only).
+ * Cross-field collision checks run as a separate post-decode step.
  */
-const contractValidationSchema = z
-  .object({
-    taskQueue: z.string().trim().min(1, "taskQueue cannot be empty"),
-    workflows: z
-      .record(identifierSchema, workflowDefinitionSchema)
-      .refine((workflows) => Object.keys(workflows).length > 0, {
-        message: "at least one workflow is required",
-      }),
-    activities: z.record(identifierSchema, activityDefinitionSchema).optional(),
-  })
-  .superRefine((contract, ctx) => {
-    // Activities are registered in a single flat namespace at runtime, so any
-    // duplicate name silently clobbers another. Catch all collisions here:
-    // 1. workflow-specific vs. global, and
-    // 2. workflow-specific vs. other workflow-specific.
-    //
-    // The global owner is tracked with a Symbol rather than a sentinel string
-    // because workflow names are only validated as JS identifiers — a user
-    // could legitimately name a workflow "global", and a string sentinel would
-    // misclassify those collisions.
-    const GLOBAL_OWNER: unique symbol = Symbol("global");
-    type Owner = string | typeof GLOBAL_OWNER;
-    const owners = new Map<string, Owner>();
+const contractValidationSchema = Schema.Struct({
+  taskQueue: Schema.String.pipe(
+    Schema.trimmed(),
+    Schema.minLength(1, { message: () => "taskQueue cannot be empty" }),
+  ),
+  workflows: Schema.Record({ key: identifierSchema, value: workflowDefinitionSchema }).pipe(
+    Schema.filter((workflows) => Object.keys(workflows).length > 0, {
+      message: () => "at least one workflow is required",
+    }),
+  ),
+  activities: Schema.optionalWith(
+    Schema.Record({ key: identifierSchema, value: activityDefinitionSchema }),
+    { exact: true },
+  ),
+});
 
-    if (contract.activities) {
-      for (const activityName of Object.keys(contract.activities)) {
-        owners.set(activityName, GLOBAL_OWNER);
-      }
+/**
+ * Check for activity name collisions across workflow-specific and global activities.
+ *
+ * Activities share a single flat namespace at runtime — any duplicate name silently
+ * clobbers another. Collisions checked:
+ * 1. workflow-specific vs. global
+ * 2. workflow-specific vs. other workflow-specific
+ *
+ * The global owner is tracked with a Symbol rather than a sentinel string because
+ * workflow names are only validated as JS identifiers — a user could legitimately
+ * name a workflow "global", and a string sentinel would misclassify those collisions.
+ */
+function checkActivityNameCollisions(contract: unknown): string[] {
+  const errors: string[] = [];
+
+  if (
+    typeof contract !== "object" ||
+    contract === null ||
+    !("workflows" in contract) ||
+    typeof (contract as Record<string, unknown>)["workflows"] !== "object"
+  ) {
+    return errors;
+  }
+
+  const typed = contract as {
+    workflows: Record<string, { activities?: Record<string, unknown> }>;
+    activities?: Record<string, unknown>;
+  };
+
+  const GLOBAL_OWNER: unique symbol = Symbol("global");
+  type Owner = string | typeof GLOBAL_OWNER;
+  const owners = new Map<string, Owner>();
+
+  if (typed.activities) {
+    for (const activityName of Object.keys(typed.activities)) {
+      owners.set(activityName, GLOBAL_OWNER);
     }
+  }
 
-    for (const [workflowName, workflow] of Object.entries(contract.workflows)) {
-      if (!workflow.activities) {
+  for (const [workflowName, workflow] of Object.entries(typed.workflows)) {
+    if (!workflow.activities) {
+      continue;
+    }
+    for (const activityName of Object.keys(workflow.activities)) {
+      const previousOwner = owners.get(activityName);
+      if (previousOwner === GLOBAL_OWNER) {
+        errors.push(
+          `workflow "${workflowName}" has activity "${activityName}" that conflicts with a global activity. Consider renaming the workflow-specific activity or removing the global activity "${activityName}".`,
+        );
         continue;
       }
-      for (const activityName of Object.keys(workflow.activities)) {
-        const previousOwner = owners.get(activityName);
-        if (previousOwner === GLOBAL_OWNER) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: `workflow "${workflowName}" has activity "${activityName}" that conflicts with a global activity. Consider renaming the workflow-specific activity or removing the global activity "${activityName}".`,
-          });
-          continue;
-        }
-        if (typeof previousOwner === "string") {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: `workflow "${workflowName}" has activity "${activityName}" that conflicts with the same-named activity in workflow "${previousOwner}". Activities share a single flat namespace at runtime — rename one of them.`,
-          });
-          continue;
-        }
-        owners.set(activityName, workflowName);
+      if (typeof previousOwner === "string") {
+        errors.push(
+          `workflow "${workflowName}" has activity "${activityName}" that conflicts with the same-named activity in workflow "${previousOwner}". Activities share a single flat namespace at runtime — rename one of them.`,
+        );
+        continue;
       }
+      owners.set(activityName, workflowName);
     }
-  });
+  }
+
+  return errors;
+}

@@ -5,7 +5,9 @@
  * Closes #181.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { Schema, Effect, Either } from "effect";
+
+const ss = Schema.standardSchemaV1;
 import type { Client } from "@temporalio/client";
 import { TypedSearchAttributes } from "@temporalio/common";
 import { defineContract, defineSearchAttribute, defineWorkflow } from "@temporal-contract/contract";
@@ -39,8 +41,8 @@ describe("TypedClient.schedule", () => {
     taskQueue: "schedules-q",
     workflows: {
       processOrder: {
-        input: z.object({ orderId: z.string() }),
-        output: z.object({ status: z.string() }),
+        input: ss(Schema.Struct({ orderId: Schema.String })),
+        output: ss(Schema.Struct({ status: Schema.String })),
       },
     },
   });
@@ -77,15 +79,19 @@ describe("TypedClient.schedule", () => {
     it("validates args, calls Temporal with the contract's taskQueue/workflowType, and returns a typed handle", async () => {
       mockSchedule.create.mockResolvedValue(createMockHandle());
 
-      const result = await client.schedule.create("processOrder", {
-        scheduleId: "daily-sweep",
-        spec: { cronExpressions: ["0 2 * * *"] },
-        args: { orderId: "sweep" },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.schedule.create("processOrder", {
+            scheduleId: "daily-sweep",
+            spec: { cronExpressions: ["0 2 * * *"] },
+            args: { orderId: "sweep" },
+          }),
+        ),
+      );
 
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value.scheduleId).toBe("daily-sweep");
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right.scheduleId).toBe("daily-sweep");
       }
 
       expect(mockSchedule.create).toHaveBeenCalledWith(
@@ -103,34 +109,42 @@ describe("TypedClient.schedule", () => {
     });
 
     it("returns WorkflowNotFoundError when the workflow isn't declared", async () => {
-      const result = await client.schedule.create(
-        // @ts-expect-error testing runtime validation
-        "nonExistent",
-        {
-          scheduleId: "daily-sweep",
-          spec: { cronExpressions: ["0 2 * * *"] },
-          args: { orderId: "sweep" },
-        },
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.schedule.create(
+            // @ts-expect-error testing runtime validation
+            "nonExistent",
+            {
+              scheduleId: "daily-sweep",
+              spec: { cronExpressions: ["0 2 * * *"] },
+              args: { orderId: "sweep" },
+            },
+          ),
+        ),
       );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowNotFoundError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowNotFoundError);
       }
       expect(mockSchedule.create).not.toHaveBeenCalled();
     });
 
     it("returns WorkflowValidationError when args fail input-schema validation", async () => {
-      const result = await client.schedule.create("processOrder", {
-        scheduleId: "daily-sweep",
-        spec: { cronExpressions: ["0 2 * * *"] },
-        // @ts-expect-error testing runtime validation
-        args: { orderId: 123 },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.schedule.create("processOrder", {
+            scheduleId: "daily-sweep",
+            spec: { cronExpressions: ["0 2 * * *"] },
+            // @ts-expect-error testing runtime validation
+            args: { orderId: 123 },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(WorkflowValidationError);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(WorkflowValidationError);
       }
       expect(mockSchedule.create).not.toHaveBeenCalled();
     });
@@ -138,30 +152,36 @@ describe("TypedClient.schedule", () => {
     it("returns RuntimeClientError when Temporal's create rejects", async () => {
       mockSchedule.create.mockRejectedValue(new Error("temporal down"));
 
-      const result = await client.schedule.create("processOrder", {
-        scheduleId: "daily-sweep",
-        spec: { cronExpressions: ["0 2 * * *"] },
-        args: { orderId: "sweep" },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.schedule.create("processOrder", {
+            scheduleId: "daily-sweep",
+            spec: { cronExpressions: ["0 2 * * *"] },
+            args: { orderId: "sweep" },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(RuntimeClientError);
-        expect((result.error as RuntimeClientError).operation).toBe("schedule.create");
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(RuntimeClientError);
+        expect((result.left as RuntimeClientError).operation).toBe("schedule.create");
       }
     });
 
     it("forwards schedule-level options (policies, state, schedule memo)", async () => {
       mockSchedule.create.mockResolvedValue(createMockHandle());
 
-      await client.schedule.create("processOrder", {
-        scheduleId: "daily-sweep",
-        spec: { cronExpressions: ["0 2 * * *"] },
-        args: { orderId: "sweep" },
-        policies: { catchupWindow: "1 minute" },
-        state: { paused: true, note: "initial pause" },
-        memo: { schedule: "metadata" },
-      });
+      await Effect.runPromise(
+        client.schedule.create("processOrder", {
+          scheduleId: "daily-sweep",
+          spec: { cronExpressions: ["0 2 * * *"] },
+          args: { orderId: "sweep" },
+          policies: { catchupWindow: "1 minute" },
+          state: { paused: true, note: "initial pause" },
+          memo: { schedule: "metadata" },
+        }),
+      );
 
       const passed = mockSchedule.create.mock.calls[0]?.[0];
       expect(passed).toMatchObject({
@@ -174,16 +194,18 @@ describe("TypedClient.schedule", () => {
     it("forwards workflow-action overrides nested under `action`", async () => {
       mockSchedule.create.mockResolvedValue(createMockHandle());
 
-      await client.schedule.create("processOrder", {
-        scheduleId: "daily-sweep",
-        spec: { cronExpressions: ["0 2 * * *"] },
-        args: { orderId: "sweep" },
-        action: {
-          workflowExecutionTimeout: "1 hour",
-          retry: { maximumAttempts: 3 },
-          memo: { workflow: "metadata" },
-        },
-      });
+      await Effect.runPromise(
+        client.schedule.create("processOrder", {
+          scheduleId: "daily-sweep",
+          spec: { cronExpressions: ["0 2 * * *"] },
+          args: { orderId: "sweep" },
+          action: {
+            workflowExecutionTimeout: "1 hour",
+            retry: { maximumAttempts: 3 },
+            memo: { workflow: "metadata" },
+          },
+        }),
+      );
 
       const passed = mockSchedule.create.mock.calls[0]?.[0];
       expect(passed).toMatchObject({
@@ -201,13 +223,15 @@ describe("TypedClient.schedule", () => {
       // workflow overrides nested under `action`, both flow through cleanly.
       mockSchedule.create.mockResolvedValue(createMockHandle());
 
-      await client.schedule.create("processOrder", {
-        scheduleId: "daily-sweep",
-        spec: { cronExpressions: ["0 2 * * *"] },
-        args: { orderId: "sweep" },
-        memo: { tag: "schedule-level" },
-        action: { memo: { tag: "workflow-level" } },
-      });
+      await Effect.runPromise(
+        client.schedule.create("processOrder", {
+          scheduleId: "daily-sweep",
+          spec: { cronExpressions: ["0 2 * * *"] },
+          args: { orderId: "sweep" },
+          memo: { tag: "schedule-level" },
+          action: { memo: { tag: "workflow-level" } },
+        }),
+      );
 
       const passed = mockSchedule.create.mock.calls[0]?.[0];
       expect(passed).toMatchObject({
@@ -227,8 +251,8 @@ describe("TypedClient.schedule", () => {
       taskQueue: "schedule-search-q",
       workflows: {
         processOrder: defineWorkflow({
-          input: z.object({ orderId: z.string() }),
-          output: z.object({ status: z.string() }),
+          input: ss(Schema.Struct({ orderId: Schema.String })),
+          output: ss(Schema.Struct({ status: Schema.String })),
           searchAttributes: {
             customerId: defineSearchAttribute({ kind: "KEYWORD" }),
             priority: defineSearchAttribute({ kind: "INT" }),
@@ -251,12 +275,14 @@ describe("TypedClient.schedule", () => {
     it("translates declared searchAttributes into the action's typedSearchAttributes", async () => {
       mockSchedule.create.mockResolvedValue(createMockHandle());
 
-      await searchClient.schedule.create("processOrder", {
-        scheduleId: "search-sweep",
-        spec: { cronExpressions: ["0 2 * * *"] },
-        args: { orderId: "ORD-1" },
-        searchAttributes: { customerId: "CUST-9", priority: 7 },
-      });
+      await Effect.runPromise(
+        searchClient.schedule.create("processOrder", {
+          scheduleId: "search-sweep",
+          spec: { cronExpressions: ["0 2 * * *"] },
+          args: { orderId: "ORD-1" },
+          searchAttributes: { customerId: "CUST-9", priority: 7 },
+        }),
+      );
 
       const passed = mockSchedule.create.mock.calls[0]?.[0] as {
         action: { typedSearchAttributes?: TypedSearchAttributes };
@@ -267,11 +293,13 @@ describe("TypedClient.schedule", () => {
     it("omits typedSearchAttributes from the action when no searchAttributes are provided", async () => {
       mockSchedule.create.mockResolvedValue(createMockHandle());
 
-      await searchClient.schedule.create("processOrder", {
-        scheduleId: "search-sweep",
-        spec: { cronExpressions: ["0 2 * * *"] },
-        args: { orderId: "ORD-1" },
-      });
+      await Effect.runPromise(
+        searchClient.schedule.create("processOrder", {
+          scheduleId: "search-sweep",
+          spec: { cronExpressions: ["0 2 * * *"] },
+          args: { orderId: "ORD-1" },
+        }),
+      );
 
       const passed = mockSchedule.create.mock.calls[0]?.[0] as {
         action: Record<string, unknown>;
@@ -280,22 +308,26 @@ describe("TypedClient.schedule", () => {
     });
 
     it("rejects undeclared attribute keys with a RuntimeClientError", async () => {
-      const result = await searchClient.schedule.create("processOrder", {
-        scheduleId: "search-sweep",
-        spec: { cronExpressions: ["0 2 * * *"] },
-        args: { orderId: "ORD-1" },
-        searchAttributes: {
-          customerId: "CUST-9",
-          // @ts-expect-error — unknownAttr isn't declared on processOrder
-          unknownAttr: "ignored",
-        },
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          searchClient.schedule.create("processOrder", {
+            scheduleId: "search-sweep",
+            spec: { cronExpressions: ["0 2 * * *"] },
+            args: { orderId: "ORD-1" },
+            searchAttributes: {
+              customerId: "CUST-9",
+              // @ts-expect-error — unknownAttr isn't declared on processOrder
+              unknownAttr: "ignored",
+            },
+          }),
+        ),
+      );
 
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(RuntimeClientError);
-        expect((result.error as RuntimeClientError).operation).toBe("searchAttributes");
-        expect((result.error as RuntimeClientError).message).toContain("unknownAttr");
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(RuntimeClientError);
+        expect((result.left as RuntimeClientError).operation).toBe("searchAttributes");
+        expect((result.left as RuntimeClientError).message).toContain("unknownAttr");
       }
       expect(mockSchedule.create).not.toHaveBeenCalled();
     });
@@ -309,16 +341,18 @@ describe("TypedClient.schedule", () => {
       const handle = client.schedule.getHandle("daily-sweep");
       expect(handle.scheduleId).toBe("daily-sweep");
 
-      expect((await handle.pause("test")).isOk()).toBe(true);
+      expect(Either.isRight(await Effect.runPromise(Effect.either(handle.pause("test"))))).toBe(
+        true,
+      );
       expect(tempHandle.pause).toHaveBeenCalledWith("test");
 
-      expect((await handle.unpause()).isOk()).toBe(true);
+      expect(Either.isRight(await Effect.runPromise(Effect.either(handle.unpause())))).toBe(true);
       expect(tempHandle.unpause).toHaveBeenCalled();
 
-      expect((await handle.trigger()).isOk()).toBe(true);
+      expect(Either.isRight(await Effect.runPromise(Effect.either(handle.trigger())))).toBe(true);
       expect(tempHandle.trigger).toHaveBeenCalled();
 
-      expect((await handle.delete()).isOk()).toBe(true);
+      expect(Either.isRight(await Effect.runPromise(Effect.either(handle.delete())))).toBe(true);
       expect(tempHandle.delete).toHaveBeenCalled();
     });
 
@@ -328,25 +362,25 @@ describe("TypedClient.schedule", () => {
       mockSchedule.getHandle.mockReturnValue(tempHandle);
 
       const handle = client.schedule.getHandle("missing");
-      const result = await handle.pause();
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error).toBeInstanceOf(RuntimeClientError);
-        expect((result.error as RuntimeClientError).operation).toBe("schedule.pause");
+      const result = await Effect.runPromise(Effect.either(handle.pause()));
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left).toBeInstanceOf(RuntimeClientError);
+        expect((result.left as RuntimeClientError).operation).toBe("schedule.pause");
       }
     });
 
-    it("describe returns the schedule description in the Ok branch", async () => {
+    it("describe returns the schedule description in the Right branch", async () => {
       const tempHandle = createMockHandle();
       tempHandle.describe.mockResolvedValue({ scheduleId: "daily-sweep", spec: {} });
       mockSchedule.getHandle.mockReturnValue(tempHandle);
 
       const handle = client.schedule.getHandle("daily-sweep");
-      const result = await handle.describe();
+      const result = await Effect.runPromise(Effect.either(handle.describe()));
 
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect((result.value as { scheduleId: string }).scheduleId).toBe("daily-sweep");
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect((result.right as { scheduleId: string }).scheduleId).toBe("daily-sweep");
       }
     });
   });

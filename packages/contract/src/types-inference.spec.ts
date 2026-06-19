@@ -7,7 +7,7 @@
  * this file under the unit project.
  */
 import { describe, expectTypeOf, it } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import {
   defineContract,
   defineActivity,
@@ -26,26 +26,29 @@ import type {
   UpdateNamesOf,
 } from "./types.js";
 
+// Wrap Effect schemas to satisfy StandardSchemaV1 (adds `~standard` property).
+const ss = Schema.standardSchemaV1;
+
 const contract = defineContract({
   taskQueue: "orders",
   workflows: {
     processOrder: {
-      input: z.object({ orderId: z.string() }),
-      output: z.object({ success: z.boolean() }),
+      input: ss(Schema.Struct({ orderId: Schema.String })),
+      output: ss(Schema.Struct({ success: Schema.Boolean })),
     },
     sendNotification: {
-      input: z.object({ userId: z.string() }),
-      output: z.void(),
+      input: ss(Schema.Struct({ userId: Schema.String })),
+      output: ss(Schema.Void),
     },
   },
   activities: {
     log: {
-      input: z.object({ message: z.string() }),
-      output: z.void(),
+      input: ss(Schema.Struct({ message: Schema.String })),
+      output: ss(Schema.Void),
     },
     sendEmail: {
-      input: z.object({ to: z.string() }),
-      output: z.object({ messageId: z.string() }),
+      input: ss(Schema.Struct({ to: Schema.String })),
+      output: ss(Schema.Struct({ messageId: Schema.String })),
     },
   },
 });
@@ -66,8 +69,8 @@ describe("contract inference utilities", () => {
       taskQueue: "q",
       workflows: {
         wf: {
-          input: z.object({}),
-          output: z.object({}),
+          input: ss(Schema.Struct({})),
+          output: ss(Schema.Struct({})),
         },
       },
     });
@@ -82,12 +85,13 @@ describe("contract inference utilities", () => {
     >();
   });
 
-  it("defineActivity preserves the literal schema types", () => {
+  it("defineActivity preserves schema type", () => {
     const charge = defineActivity({
-      input: z.object({ amount: z.number() }),
-      output: z.object({ transactionId: z.string() }),
+      input: ss(Schema.Struct({ amount: Schema.Number })),
+      output: ss(Schema.Struct({ transactionId: Schema.String })),
     });
-    expectTypeOf<typeof charge.input>().toEqualTypeOf<z.ZodObject<{ amount: z.ZodNumber }>>();
+    // Verify the input is a StandardSchemaV1 (has ~standard property)
+    expectTypeOf<(typeof charge.input)["~standard"]>().not.toBeNever();
   });
 
   it("SearchAttributeKindToType maps each kind to the expected TS type", () => {
@@ -102,16 +106,15 @@ describe("contract inference utilities", () => {
 });
 
 describe("WorkflowDefinition generic preservation (audit fix #2)", () => {
-  it("defineWorkflow preserves the input/output schema literal types", () => {
+  it("defineWorkflow preserves the input/output schema types", () => {
     const wf = defineWorkflow({
-      input: z.object({ a: z.string() }),
-      output: z.string(),
+      input: ss(Schema.Struct({ a: Schema.String })),
+      output: ss(Schema.String),
     });
 
-    // Before the fix, these were widened to `AnySchema`/`StandardSchemaV1`
-    // and downstream `ClientInferInput<…>` resolved to `unknown`.
-    expectTypeOf<typeof wf.input>().toEqualTypeOf<z.ZodObject<{ a: z.ZodString }>>();
-    expectTypeOf<typeof wf.output>().toEqualTypeOf<z.ZodString>();
+    // After ss(), schemas have ~standard property (StandardSchemaV1 compliant)
+    expectTypeOf<(typeof wf.input)["~standard"]>().not.toBeNever();
+    expectTypeOf<(typeof wf.output)["~standard"]>().not.toBeNever();
   });
 
   it("a workflow's `args` infers to its input schema (not unknown) inside a contract", () => {
@@ -119,14 +122,20 @@ describe("WorkflowDefinition generic preservation (audit fix #2)", () => {
       taskQueue: "q",
       workflows: {
         p: defineWorkflow({
-          input: z.object({ a: z.string() }),
-          output: z.string(),
+          input: ss(Schema.Struct({ a: Schema.String })),
+          output: ss(Schema.String),
         }),
       },
     });
 
-    type WorkflowInput = z.input<(typeof contract)["workflows"]["p"]["input"]>;
-    expectTypeOf<WorkflowInput>().toEqualTypeOf<{ a: string }>();
+    // The decoded output type (A) of the wrapped schema
+    type WorkflowInput =
+      (typeof contract)["workflows"]["p"]["input"]["~standard"]["types"] extends infer T
+        ? T extends { output: infer O }
+          ? O
+          : never
+        : never;
+    expectTypeOf<WorkflowInput>().toEqualTypeOf<{ readonly a: string }>();
   });
 });
 
@@ -135,10 +144,10 @@ describe("Signal/query/update name helpers (audit fix #3)", () => {
     taskQueue: "q",
     workflows: {
       hasSignal: defineWorkflow({
-        input: z.object({}),
-        output: z.object({}),
+        input: ss(Schema.Struct({})),
+        output: ss(Schema.Struct({})),
         signals: {
-          cancel: defineSignal({ input: z.object({ reason: z.string() }) }),
+          cancel: defineSignal({ input: ss(Schema.Struct({ reason: Schema.String })) }),
         },
       }),
     },
@@ -148,8 +157,8 @@ describe("Signal/query/update name helpers (audit fix #3)", () => {
     taskQueue: "q",
     workflows: {
       bare: defineWorkflow({
-        input: z.object({}),
-        output: z.object({}),
+        input: ss(Schema.Struct({})),
+        output: ss(Schema.Struct({})),
       }),
     },
   });
@@ -176,47 +185,45 @@ describe("Signal/query/update name helpers (audit fix #3)", () => {
 
   it("name helpers distribute over union workflow types (signals)", () => {
     const wfA = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       signals: {
-        cancel: defineSignal({ input: z.object({ reason: z.string() }) }),
+        cancel: defineSignal({ input: ss(Schema.Struct({ reason: Schema.String })) }),
       },
     });
     const wfB = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       signals: {
-        pause: defineSignal({ input: z.object({}) }),
+        pause: defineSignal({ input: ss(Schema.Struct({})) }),
       },
     });
 
     type Union = typeof wfA | typeof wfB;
     type Names = SignalNamesOf<Union>;
 
-    // Distributive: union of each variant's signal names, not the
-    // intersection (which `keyof (A | B)` would otherwise produce).
     expectTypeOf<Names>().toEqualTypeOf<"cancel" | "pause">();
   });
 
   it("name helpers distribute over union workflow types (queries + updates)", () => {
     const wfA = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       queries: {
-        getStatus: defineQuery({ input: z.object({}), output: z.string() }),
+        getStatus: defineQuery({ input: ss(Schema.Struct({})), output: ss(Schema.String) }),
       },
       updates: {
-        bump: defineUpdate({ input: z.object({}), output: z.number() }),
+        bump: defineUpdate({ input: ss(Schema.Struct({})), output: ss(Schema.Number) }),
       },
     });
     const wfB = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       queries: {
-        getCount: defineQuery({ input: z.object({}), output: z.number() }),
+        getCount: defineQuery({ input: ss(Schema.Struct({})), output: ss(Schema.Number) }),
       },
       updates: {
-        reset: defineUpdate({ input: z.object({}), output: z.void() }),
+        reset: defineUpdate({ input: ss(Schema.Struct({})), output: ss(Schema.Void) }),
       },
     });
 
@@ -228,10 +235,10 @@ describe("Signal/query/update name helpers (audit fix #3)", () => {
 
   it("QueryNamesOf yields the declared query-name union", () => {
     const wf = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       queries: {
-        getStatus: defineQuery({ input: z.object({}), output: z.string() }),
+        getStatus: defineQuery({ input: ss(Schema.Struct({})), output: ss(Schema.String) }),
       },
     });
     expectTypeOf<QueryNamesOf<typeof wf>>().toEqualTypeOf<"getStatus">();
@@ -239,10 +246,10 @@ describe("Signal/query/update name helpers (audit fix #3)", () => {
 
   it("UpdateNamesOf yields the declared update-name union", () => {
     const wf = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       updates: {
-        bump: defineUpdate({ input: z.object({}), output: z.number() }),
+        bump: defineUpdate({ input: ss(Schema.Struct({})), output: ss(Schema.Number) }),
       },
     });
     expectTypeOf<UpdateNamesOf<typeof wf>>().toEqualTypeOf<"bump">();

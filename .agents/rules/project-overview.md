@@ -6,8 +6,8 @@
 
 - Monorepo managed with **pnpm workspaces** and **Turborepo**
 - Packages publish to npm under the `@temporal-contract/` scope
-- Uses **Standard Schema** (Zod, Valibot, ArkType) for runtime validation
-- Uses **Result/ResultAsync** pattern (via `neverthrow`) instead of throwing exceptions
+- Uses **Standard Schema** (Effect's Schema) for runtime validation
+- Uses Effect errors as values instead of throwing exceptions
 
 ## Repo Layout
 

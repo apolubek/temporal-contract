@@ -9,6 +9,7 @@ import { isCancellation, makeContinueAsNewFunc, proxyActivities } from "@tempora
 import type { ActivityOptions, ContinueAsNewOptions } from "@temporalio/workflow";
 import { ChildWorkflowFailure } from "@temporalio/common";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
+import { ResultAsync, type Result, err } from "neverthrow";
 import {
   type ActivityDefinition,
   type ContractDefinition,
@@ -35,13 +36,26 @@ export function formatChildWorkflowValidationMessage(
   return `Child workflow "${workflowName}" ${direction} validation failed: ${summarizeIssues(issues)}`;
 }
 
-// Re-export the shared `_internal_makeResultAsync` helper from the contract
-// package so worker call sites can wrap their `() => Promise<Result<T, E>>`
-// work functions identically to the client side. This closes the
-// `new ResultAsync(work())` gap — the bare constructor doesn't catch
-// rejections, so a synchronous throw or a rejected promise from `work()`
-// would otherwise escape neverthrow's railway as an unhandled rejection.
-export { _internal_makeResultAsync as makeResultAsync } from "@temporal-contract/contract/result-async";
+// Wrap an async work function returning `Promise<Result<T, E>>` in a
+// `ResultAsync<T, E>`, routing synchronous throws and rejected promises
+// through `mapRejection` so they surface as typed `err(...)` instead of
+// unhandled rejections. The bare `new ResultAsync(promise)` constructor
+// does NOT catch rejections — this helper closes that gap. Workflow-scope
+// code (`cancellation.ts`, `child-workflow.ts`) consumes this. Inlined
+// from the previous `@temporal-contract/contract/result-async` subpath
+// export so workflow-scope code stays on neverthrow (Phase 1 boundary).
+export function makeResultAsync<T, E>(
+  work: () => Promise<Result<T, E>>,
+  mapRejection: (error: unknown) => E,
+): ResultAsync<T, E> {
+  let promise: Promise<Result<T, E>>;
+  try {
+    promise = work();
+  } catch (error) {
+    promise = Promise.resolve(err(mapRejection(error)));
+  }
+  return new ResultAsync<T, E>(promise.catch((e: unknown) => err(mapRejection(e))));
+}
 
 /**
  * Extract the single payload from a Temporal handler's `...args` array.

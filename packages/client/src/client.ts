@@ -17,7 +17,7 @@ import type {
   ClientInferWorkflowSignals,
   ClientInferWorkflowUpdates,
 } from "./types.js";
-import { ResultAsync, type Result, ok, err } from "neverthrow";
+import { Effect, Either, pipe } from "effect";
 import {
   type TemporalFailure,
   WorkflowAlreadyStartedError,
@@ -35,7 +35,7 @@ import {
   classifyHandleError,
   classifyResultError,
   classifyStartError,
-  makeResultAsync,
+  wrapClientEffect,
   toTypedSearchAttributes,
 } from "./internal.js";
 import { WorkflowExecutionAlreadyStartedError } from "@temporalio/client";
@@ -68,27 +68,25 @@ export type TypedSearchAttributeMap<TWorkflow extends AnyWorkflowDefinition> =
  * `startWorkflow` / `signalWithStart` / `executeWorkflow` /
  * `schedule.create`.
  *
- * Use it on the result of `handle.describe()` (or a schedule's describe) to
- * recover the typed shape of indexed attributes. The Temporal SDK only
- * exposes a `.get(key)` accessor on `TypedSearchAttributes` and requires
- * the caller to reconstruct each `SearchAttributeKey` from the contract's
- * declared `kind` — this helper does that lookup once for every declared
- * attribute, returning a `Partial<TypedSearchAttributeMap<TWorkflow>>`
- * (each declared key may or may not have been set on the workflow).
+ * Use it on the result of `handle.describe()` to recover the typed shape of
+ * indexed attributes. The Temporal SDK only exposes a `.get(key)` accessor
+ * on `TypedSearchAttributes` and requires the caller to reconstruct each
+ * `SearchAttributeKey` from the contract's declared `kind` — this helper
+ * does that lookup once for every declared attribute, returning a
+ * `Partial<TypedSearchAttributeMap<TWorkflow>>` (each declared key may or
+ * may not have been set on the workflow).
  *
  * Workflows without declared `searchAttributes` get an empty object back.
  *
  * @example
  * ```ts
- * const description = await handle.describe();
- * if (description.isOk()) {
- *   const attrs = readTypedSearchAttributes(
- *     myContract.workflows.processOrder,
- *     description.value.typedSearchAttributes,
- *   );
- *   // attrs.customerId: string | undefined
- *   // attrs.priority:   number | undefined
- * }
+ * const description = await Effect.runPromise(handle.describe());
+ * const attrs = readTypedSearchAttributes(
+ *   myContract.workflows.processOrder,
+ *   description.typedSearchAttributes,
+ * );
+ * // attrs.customerId: string | undefined
+ * // attrs.priority:   number | undefined
  * ```
  */
 export function readTypedSearchAttributes<TWorkflow extends AnyWorkflowDefinition>(
@@ -170,22 +168,22 @@ export type TypedWorkflowHandleWithSignaledRunId<TWorkflow extends AnyWorkflowDe
   };
 
 /**
- * Typed workflow handle with validated results using neverthrow Result/ResultAsync
+ * Typed workflow handle with validated results using Effect
  */
 export type TypedWorkflowHandle<TWorkflow extends AnyWorkflowDefinition> = {
   workflowId: string;
 
   /**
-   * Type-safe queries based on workflow definition with Result pattern
-   * Each query returns ResultAsync<T, Error> instead of Promise<T>
+   * Type-safe queries based on workflow definition with Effect pattern
+   * Each query returns Effect<T, E> instead of Promise<T>
    */
   queries: {
     [K in keyof ClientInferWorkflowQueries<TWorkflow>]: ClientInferWorkflowQueries<TWorkflow>[K] extends (
       ...args: infer Args
-    ) => ResultAsync<infer R, Error>
+    ) => Effect.Effect<infer R, Error>
       ? (
           ...args: Args
-        ) => ResultAsync<
+        ) => Effect.Effect<
           R,
           QueryValidationError | WorkflowExecutionNotFoundError | RuntimeClientError
         >
@@ -193,16 +191,16 @@ export type TypedWorkflowHandle<TWorkflow extends AnyWorkflowDefinition> = {
   };
 
   /**
-   * Type-safe signals based on workflow definition with Result pattern
-   * Each signal returns ResultAsync<void, Error> instead of Promise<void>
+   * Type-safe signals based on workflow definition with Effect pattern
+   * Each signal returns Effect<void, E> instead of Promise<void>
    */
   signals: {
     [K in keyof ClientInferWorkflowSignals<TWorkflow>]: ClientInferWorkflowSignals<TWorkflow>[K] extends (
       ...args: infer Args
-    ) => ResultAsync<void, Error>
+    ) => Effect.Effect<void, Error>
       ? (
           ...args: Args
-        ) => ResultAsync<
+        ) => Effect.Effect<
           void,
           SignalValidationError | WorkflowExecutionNotFoundError | RuntimeClientError
         >
@@ -210,16 +208,16 @@ export type TypedWorkflowHandle<TWorkflow extends AnyWorkflowDefinition> = {
   };
 
   /**
-   * Type-safe updates based on workflow definition with Result pattern
-   * Each update returns ResultAsync<T, Error> instead of Promise<T>
+   * Type-safe updates based on workflow definition with Effect pattern
+   * Each update returns Effect<T, E> instead of Promise<T>
    */
   updates: {
     [K in keyof ClientInferWorkflowUpdates<TWorkflow>]: ClientInferWorkflowUpdates<TWorkflow>[K] extends (
       ...args: infer Args
-    ) => ResultAsync<infer R, Error>
+    ) => Effect.Effect<infer R, Error>
       ? (
           ...args: Args
-        ) => ResultAsync<
+        ) => Effect.Effect<
           R,
           UpdateValidationError | WorkflowExecutionNotFoundError | RuntimeClientError
         >
@@ -227,9 +225,9 @@ export type TypedWorkflowHandle<TWorkflow extends AnyWorkflowDefinition> = {
   };
 
   /**
-   * Get workflow result with Result pattern
+   * Get workflow result with Effect pattern
    */
-  result: () => ResultAsync<
+  result: () => Effect.Effect<
     ClientInferOutput<TWorkflow>,
     | WorkflowValidationError
     | WorkflowFailedError
@@ -238,21 +236,21 @@ export type TypedWorkflowHandle<TWorkflow extends AnyWorkflowDefinition> = {
   >;
 
   /**
-   * Terminate workflow with Result pattern
+   * Terminate workflow with Effect pattern
    */
   terminate: (
     reason?: string,
-  ) => ResultAsync<void, WorkflowExecutionNotFoundError | RuntimeClientError>;
+  ) => Effect.Effect<void, WorkflowExecutionNotFoundError | RuntimeClientError>;
 
   /**
-   * Cancel workflow with Result pattern
+   * Cancel workflow with Effect pattern
    */
-  cancel: () => ResultAsync<void, WorkflowExecutionNotFoundError | RuntimeClientError>;
+  cancel: () => Effect.Effect<void, WorkflowExecutionNotFoundError | RuntimeClientError>;
 
   /**
    * Get workflow execution description including status and metadata
    */
-  describe: () => ResultAsync<
+  describe: () => Effect.Effect<
     Awaited<ReturnType<WorkflowHandle["describe"]>>,
     WorkflowExecutionNotFoundError | RuntimeClientError
   >;
@@ -260,7 +258,7 @@ export type TypedWorkflowHandle<TWorkflow extends AnyWorkflowDefinition> = {
   /**
    * Fetch the workflow execution history
    */
-  fetchHistory: () => ResultAsync<
+  fetchHistory: () => Effect.Effect<
     Awaited<ReturnType<WorkflowHandle["fetchHistory"]>>,
     WorkflowExecutionNotFoundError | RuntimeClientError
   >;
@@ -297,7 +295,7 @@ type ResolvedWorkflow<TWorkflow extends AnyWorkflowDefinition> = {
  * extended error classification) stay at the call site — those are the
  * differentiators that make each method distinct.
  */
-async function resolveDefinitionAndValidateInput<
+function resolveDefinitionAndValidateInput<
   TContract extends ContractDefinition,
   TWorkflowName extends keyof TContract["workflows"] & string,
 >(
@@ -305,42 +303,49 @@ async function resolveDefinitionAndValidateInput<
   workflowName: TWorkflowName,
   args: unknown,
   searchAttributes: Record<string, unknown> | undefined,
-): Promise<
-  Result<
-    ResolvedWorkflow<TContract["workflows"][TWorkflowName]>,
-    WorkflowNotFoundError | WorkflowValidationError | RuntimeClientError
-  >
+): Effect.Effect<
+  ResolvedWorkflow<TContract["workflows"][TWorkflowName]>,
+  WorkflowNotFoundError | WorkflowValidationError | RuntimeClientError
 > {
   const definition = contract.workflows[workflowName];
   if (!definition) {
-    return err(createWorkflowNotFoundError(workflowName, contract));
+    return Effect.fail(createWorkflowNotFoundError(workflowName, contract));
   }
 
-  const inputResult = await definition.input["~standard"].validate(args);
-  if (inputResult.issues) {
-    return err(createWorkflowValidationError(workflowName, "input", inputResult.issues));
-  }
+  return Effect.gen(function* () {
+    const inputResult = yield* Effect.tryPromise({
+      try: () => Promise.resolve(definition.input["~standard"].validate(args)),
+      catch: (error) => new RuntimeClientError("resolveDefinitionAndValidateInput", error),
+    });
 
-  const searchAttributesResult = toTypedSearchAttributes(
-    definition,
-    workflowName,
-    searchAttributes,
-  );
-  if (searchAttributesResult.isErr()) return err(searchAttributesResult.error);
-  const typedSearchAttributes = searchAttributesResult.value;
+    if (inputResult.issues) {
+      return yield* Effect.fail(
+        createWorkflowValidationError(workflowName, "input", inputResult.issues),
+      );
+    }
 
-  return ok({
-    definition: definition as TContract["workflows"][TWorkflowName],
-    validatedInput: inputResult.value,
-    typedSearchAttributes,
+    const searchAttributesResult = toTypedSearchAttributes(
+      definition,
+      workflowName,
+      searchAttributes,
+    );
+    if (Either.isLeft(searchAttributesResult)) {
+      return yield* Effect.fail(searchAttributesResult.left);
+    }
+
+    return {
+      definition: definition as TContract["workflows"][TWorkflowName],
+      validatedInput: inputResult.value,
+      typedSearchAttributes: searchAttributesResult.right,
+    };
   });
 }
 
 /**
- * Typed Temporal client with neverthrow Result/ResultAsync pattern based on a contract
+ * Typed Temporal client with Effect pattern based on a contract
  *
  * Provides type-safe methods to start and execute workflows
- * defined in the contract, with explicit error handling using Result pattern.
+ * defined in the contract, with explicit error handling using Effect.
  */
 export class TypedClient<TContract extends ContractDefinition> {
   /**
@@ -354,20 +359,6 @@ export class TypedClient<TContract extends ContractDefinition> {
    * about the installed Temporal version, so consumers on < 1.16 who never
    * touch schedules keep working — the constructor below fails fast with a
    * clear message for anyone who does reach for the Schedule API too early.
-   *
-   * @example
-   * ```ts
-   * const result = await client.schedule.create("processOrder", {
-   *   scheduleId: "daily-sweep",
-   *   spec: { cronExpressions: ["0 2 * * *"] },
-   *   args: { orderId: "sweep" },
-   * });
-   *
-   * result.match(
-   *   async (handle) => { await handle.pause("maintenance"); },
-   *   (error) => console.error("schedule create failed", error),
-   * );
-   * ```
    */
   readonly schedule: TypedScheduleClient<TContract>;
 
@@ -390,7 +381,7 @@ export class TypedClient<TContract extends ContractDefinition> {
   }
 
   /**
-   * Create a typed Temporal client with neverthrow pattern from a contract
+   * Create a typed Temporal client with Effect pattern from a contract
    *
    * @example
    * ```ts
@@ -398,15 +389,10 @@ export class TypedClient<TContract extends ContractDefinition> {
    * const temporalClient = new Client({ connection });
    * const client = TypedClient.create(myContract, temporalClient);
    *
-   * const result = await client.executeWorkflow('processOrder', {
+   * const result = await Effect.runPromise(client.executeWorkflow('processOrder', {
    *   workflowId: 'order-123',
    *   args: { ... },
-   * });
-   *
-   * result.match(
-   *   (output) => console.log('Success:', output),
-   *   (error) => console.error('Failed:', error),
-   * );
+   * }));
    * ```
    */
   static create<TContract extends ContractDefinition>(
@@ -417,25 +403,7 @@ export class TypedClient<TContract extends ContractDefinition> {
   }
 
   /**
-   * Start a workflow and return a typed handle with ResultAsync pattern
-   *
-   * @example
-   * ```ts
-   * const handleResult = await client.startWorkflow('processOrder', {
-   *   workflowId: 'order-123',
-   *   args: { orderId: 'ORD-123' },
-   *   workflowExecutionTimeout: '1 day',
-   *   retry: { maximumAttempts: 3 },
-   * });
-   *
-   * handleResult.match(
-   *   async (handle) => {
-   *     const result = await handle.result();
-   *     // ... handle result
-   *   },
-   *   (error) => console.error('Failed to start:', error),
-   * );
-   * ```
+   * Start a workflow and return a typed handle with Effect pattern
    */
   startWorkflow<TWorkflowName extends keyof TContract["workflows"] & string>(
     workflowName: TWorkflowName,
@@ -444,7 +412,7 @@ export class TypedClient<TContract extends ContractDefinition> {
       searchAttributes,
       ...temporalOptions
     }: TypedWorkflowStartOptions<TContract, TWorkflowName>,
-  ): ResultAsync<
+  ): Effect.Effect<
     TypedWorkflowHandle<TContract["workflows"][TWorkflowName]>,
     | WorkflowNotFoundError
     | WorkflowValidationError
@@ -457,29 +425,33 @@ export class TypedClient<TContract extends ContractDefinition> {
       | WorkflowValidationError
       | WorkflowAlreadyStartedError
       | RuntimeClientError;
-    const work = async (): Promise<Result<Ok, Err>> => {
-      const resolved = await resolveDefinitionAndValidateInput(
-        this.contract,
-        workflowName,
-        args,
-        searchAttributes as Record<string, unknown> | undefined,
-      );
-      if (resolved.isErr()) return err(resolved.error);
-      const { definition, validatedInput, typedSearchAttributes } = resolved.value;
 
-      try {
-        const handle = await this.client.workflow.start(workflowName, {
-          ...temporalOptions,
-          taskQueue: this.contract.taskQueue,
-          args: [validatedInput],
-          ...(typedSearchAttributes ? { typedSearchAttributes } : {}),
-        });
-        return ok(this.createTypedHandle(handle, definition) as Ok);
-      } catch (error) {
-        return err(classifyStartError("startWorkflow", error));
-      }
-    };
-    return makeResultAsync(work);
+    const self = this;
+    return wrapClientEffect<Ok, Err>(
+      pipe(
+        resolveDefinitionAndValidateInput(
+          this.contract,
+          workflowName,
+          args,
+          searchAttributes as Record<string, unknown> | undefined,
+        ),
+        Effect.flatMap(({ definition, validatedInput, typedSearchAttributes }) =>
+          pipe(
+            Effect.tryPromise({
+              try: () =>
+                self.client.workflow.start(workflowName, {
+                  ...temporalOptions,
+                  taskQueue: self.contract.taskQueue,
+                  args: [validatedInput],
+                  ...(typedSearchAttributes ? { typedSearchAttributes } : {}),
+                }),
+              catch: (error) => classifyStartError("startWorkflow", error),
+            }),
+            Effect.map((handle) => self.createTypedHandle(handle, definition) as Ok),
+          ),
+        ),
+      ),
+    );
   }
 
   /**
@@ -492,21 +464,6 @@ export class TypedClient<TContract extends ContractDefinition> {
    * Returns a `TypedWorkflowHandleWithSignaledRunId` — the same shape as
    * `startWorkflow`'s handle, plus a `signaledRunId` field for correlating
    * the signal with the (possibly pre-existing) workflow execution chain.
-   *
-   * @example
-   * ```ts
-   * const result = await client.signalWithStart('processOrder', {
-   *   workflowId: 'order-123',
-   *   args: { orderId: 'ORD-123', customerId: 'CUST-1' },
-   *   signalName: 'cancel',
-   *   signalArgs: { reason: 'duplicate' },
-   * });
-   *
-   * result.match(
-   *   (handle) => console.log('signaled run', handle.signaledRunId),
-   *   (error) => console.error('signalWithStart failed', error),
-   * );
-   * ```
    */
   signalWithStart<
     TWorkflowName extends keyof TContract["workflows"] & string,
@@ -520,7 +477,7 @@ export class TypedClient<TContract extends ContractDefinition> {
       searchAttributes,
       ...temporalOptions
     }: TypedSignalWithStartOptions<TContract, TWorkflowName, TSignalName>,
-  ): ResultAsync<
+  ): Effect.Effect<
     TypedWorkflowHandleWithSignaledRunId<TContract["workflows"][TWorkflowName]>,
     | WorkflowNotFoundError
     | WorkflowValidationError
@@ -536,73 +493,69 @@ export class TypedClient<TContract extends ContractDefinition> {
       | WorkflowAlreadyStartedError
       | RuntimeClientError;
 
-    const work = async (): Promise<Result<Ok, Err>> => {
-      const resolved = await resolveDefinitionAndValidateInput(
-        this.contract,
-        workflowName,
-        args,
-        searchAttributes as Record<string, unknown> | undefined,
-      );
-      if (resolved.isErr()) return err(resolved.error);
-      const { definition, validatedInput, typedSearchAttributes } = resolved.value;
-
-      // Validate signal input — call-site-specific, kept inline.
-      const signalDef = (definition.signals as Record<string, SignalDefinition> | undefined)?.[
-        signalName
-      ];
-      if (!signalDef) {
-        // Type-level constraint should already prevent this; defensive for
-        // raw-call / union-typed-name corner cases.
-        return err(
-          new SignalValidationError(signalName, [
-            {
-              message: `Signal "${signalName}" is not declared on workflow "${workflowName}".`,
-            },
-          ]),
-        );
-      }
-      const signalInputResult = await signalDef.input["~standard"].validate(signalArgs);
-      if (signalInputResult.issues) {
-        return err(new SignalValidationError(signalName, signalInputResult.issues));
-      }
-
-      try {
-        const handle = await this.client.workflow.signalWithStart(workflowName, {
-          ...temporalOptions,
-          taskQueue: this.contract.taskQueue,
-          args: [validatedInput],
-          signal: signalName,
-          signalArgs: [signalInputResult.value],
-          ...(typedSearchAttributes ? { typedSearchAttributes } : {}),
-        });
-        const typed = this.createTypedHandle(handle, definition) as TypedWorkflowHandle<
-          TContract["workflows"][TWorkflowName]
-        >;
-        return ok({ ...typed, signaledRunId: handle.signaledRunId } as Ok);
-      } catch (error) {
-        return err(classifyStartError("signalWithStart", error));
-      }
-    };
-    return makeResultAsync(work);
+    return wrapClientEffect<Ok, Err>(
+      pipe(
+        resolveDefinitionAndValidateInput(
+          this.contract,
+          workflowName,
+          args,
+          searchAttributes as Record<string, unknown> | undefined,
+        ),
+        Effect.flatMap(({ definition, validatedInput, typedSearchAttributes }) => {
+          // Validate signal input — call-site-specific, kept inline.
+          const signalDef = (definition.signals as Record<string, SignalDefinition> | undefined)?.[
+            signalName
+          ];
+          if (!signalDef) {
+            // Type-level constraint should already prevent this; defensive for
+            // raw-call / union-typed-name corner cases.
+            return Effect.fail<Err>(
+              new SignalValidationError(signalName, [
+                {
+                  message: `Signal "${signalName}" is not declared on workflow "${workflowName}".`,
+                },
+              ]),
+            );
+          }
+          return pipe(
+            Effect.tryPromise({
+              try: () => Promise.resolve(signalDef.input["~standard"].validate(signalArgs)),
+              catch: (error) =>
+                new RuntimeClientError("signalWithStart.validateSignal", error) as Err,
+            }),
+            Effect.flatMap((signalInputResult) => {
+              if (signalInputResult.issues) {
+                return Effect.fail<Err>(
+                  new SignalValidationError(signalName, signalInputResult.issues),
+                );
+              }
+              return Effect.tryPromise({
+                try: () =>
+                  this.client.workflow.signalWithStart(workflowName, {
+                    ...temporalOptions,
+                    taskQueue: this.contract.taskQueue,
+                    args: [validatedInput],
+                    signal: signalName,
+                    signalArgs: [signalInputResult.value],
+                    ...(typedSearchAttributes ? { typedSearchAttributes } : {}),
+                  }),
+                catch: (error) => classifyStartError("signalWithStart", error) as Err,
+              });
+            }),
+            Effect.map((handle) => {
+              const typed = this.createTypedHandle(handle, definition) as TypedWorkflowHandle<
+                TContract["workflows"][TWorkflowName]
+              >;
+              return { ...typed, signaledRunId: handle.signaledRunId } as Ok;
+            }),
+          );
+        }),
+      ),
+    );
   }
 
   /**
-   * Execute a workflow (start and wait for result) with ResultAsync pattern
-   *
-   * @example
-   * ```ts
-   * const result = await client.executeWorkflow('processOrder', {
-   *   workflowId: 'order-123',
-   *   args: { orderId: 'ORD-123' },
-   *   workflowExecutionTimeout: '1 day',
-   *   retry: { maximumAttempts: 3 },
-   * });
-   *
-   * result.match(
-   *   (output) => console.log('Order processed:', output.status),
-   *   (error) => console.error('Processing failed:', error),
-   * );
-   * ```
+   * Execute a workflow (start and wait for result) with Effect pattern
    */
   executeWorkflow<TWorkflowName extends keyof TContract["workflows"] & string>(
     workflowName: TWorkflowName,
@@ -611,7 +564,7 @@ export class TypedClient<TContract extends ContractDefinition> {
       searchAttributes,
       ...temporalOptions
     }: TypedWorkflowStartOptions<TContract, TWorkflowName>,
-  ): ResultAsync<
+  ): Effect.Effect<
     ClientInferOutput<TContract["workflows"][TWorkflowName]>,
     | WorkflowNotFoundError
     | WorkflowValidationError
@@ -628,110 +581,105 @@ export class TypedClient<TContract extends ContractDefinition> {
       | WorkflowFailedError
       | WorkflowExecutionNotFoundError
       | RuntimeClientError;
-    const work = async (): Promise<Result<Ok, Err>> => {
-      const resolved = await resolveDefinitionAndValidateInput(
-        this.contract,
-        workflowName,
-        args,
-        searchAttributes as Record<string, unknown> | undefined,
-      );
-      if (resolved.isErr()) return err(resolved.error);
-      const { definition, validatedInput, typedSearchAttributes } = resolved.value;
 
-      try {
-        const result = await this.client.workflow.execute(workflowName, {
-          ...temporalOptions,
-          taskQueue: this.contract.taskQueue,
-          args: [validatedInput],
-          ...(typedSearchAttributes ? { typedSearchAttributes } : {}),
-        });
-
-        // Output validation runs *after* the Temporal call returns — kept
-        // inline because it's specific to executeWorkflow's start-and-wait
-        // shape; the helper only handles pre-call concerns.
-        const outputResult = await definition.output["~standard"].validate(result);
-        if (outputResult.issues) {
-          return err(createWorkflowValidationError(workflowName, "output", outputResult.issues));
-        }
-
-        return ok(outputResult.value as Ok);
-      } catch (error) {
-        // executeWorkflow combines start + result, so it can surface any of
-        // the discriminated kinds. Inline the three checks rather than
-        // routing through a dedicated helper — this is the only call site
-        // that needs the full union.
-        if (error instanceof WorkflowExecutionAlreadyStartedError) {
-          return err(new WorkflowAlreadyStartedError(error.workflowType, error.workflowId, error));
-        }
-        if (error instanceof TemporalWorkflowFailedError) {
-          // Forward Temporal's nested cause directly — see
-          // {@link classifyResultError} for the same rationale: Temporal's
-          // `WorkflowFailedError` is a wrapper, and the actionable failure
-          // (ApplicationFailure, CancelledFailure, etc.) lives on `.cause`.
-          // Temporal types `cause` as `Error | undefined`, but the SDK only
-          // ever populates it with a `TemporalFailure` subclass here; narrow
-          // with the public union so the typed `cause` lines up with the
-          // surfaced `WorkflowFailedError`.
-          return err(
-            new WorkflowFailedError(
-              temporalOptions.workflowId,
-              error.cause as TemporalFailure | undefined,
+    return wrapClientEffect<Ok, Err>(
+      pipe(
+        resolveDefinitionAndValidateInput(
+          this.contract,
+          workflowName,
+          args,
+          searchAttributes as Record<string, unknown> | undefined,
+        ),
+        Effect.flatMap(({ definition, validatedInput, typedSearchAttributes }) =>
+          pipe(
+            Effect.tryPromise({
+              try: () =>
+                this.client.workflow.execute(workflowName, {
+                  ...temporalOptions,
+                  taskQueue: this.contract.taskQueue,
+                  args: [validatedInput],
+                  ...(typedSearchAttributes ? { typedSearchAttributes } : {}),
+                }),
+              catch: (error): Err => {
+                // executeWorkflow combines start + result, so it can surface any of
+                // the discriminated kinds. Inline the three checks rather than
+                // routing through a dedicated helper — this is the only call site
+                // that needs the full union.
+                if (error instanceof WorkflowExecutionAlreadyStartedError) {
+                  return new WorkflowAlreadyStartedError(
+                    error.workflowType,
+                    error.workflowId,
+                    error,
+                  );
+                }
+                if (error instanceof TemporalWorkflowFailedError) {
+                  // Forward Temporal's nested cause directly — see
+                  // {@link classifyResultError} for the same rationale.
+                  return new WorkflowFailedError(
+                    temporalOptions.workflowId,
+                    error.cause as TemporalFailure | undefined,
+                  );
+                }
+                if (error instanceof TemporalWorkflowNotFoundError) {
+                  return new WorkflowExecutionNotFoundError(
+                    error.workflowId || temporalOptions.workflowId,
+                    error.runId,
+                    error,
+                  );
+                }
+                return createRuntimeClientError("executeWorkflow", error);
+              },
+            }),
+            Effect.flatMap((result) =>
+              pipe(
+                Effect.tryPromise({
+                  try: () => Promise.resolve(definition.output["~standard"].validate(result)),
+                  catch: (error) =>
+                    createRuntimeClientError("executeWorkflow.validateOutput", error) as Err,
+                }),
+                Effect.flatMap((outputResult) => {
+                  if (outputResult.issues) {
+                    return Effect.fail<Err>(
+                      createWorkflowValidationError(workflowName, "output", outputResult.issues),
+                    );
+                  }
+                  return Effect.succeed(outputResult.value as Ok);
+                }),
+              ),
             ),
-          );
-        }
-        if (error instanceof TemporalWorkflowNotFoundError) {
-          return err(
-            new WorkflowExecutionNotFoundError(
-              error.workflowId || temporalOptions.workflowId,
-              error.runId,
-              error,
-            ),
-          );
-        }
-        return err(createRuntimeClientError("executeWorkflow", error));
-      }
-    };
-    return makeResultAsync(work);
+          ),
+        ),
+      ),
+    );
   }
 
   /**
-   * Get a handle to an existing workflow with ResultAsync pattern
-   *
-   * @example
-   * ```ts
-   * const handleResult = await client.getHandle('processOrder', 'order-123');
-   * handleResult.match(
-   *   async (handle) => {
-   *     const result = await handle.result();
-   *     // ... handle result
-   *   },
-   *   (error) => console.error('Failed to get handle:', error),
-   * );
-   * ```
+   * Get a handle to an existing workflow with Effect pattern
    */
   getHandle<TWorkflowName extends keyof TContract["workflows"] & string>(
     workflowName: TWorkflowName,
     workflowId: string,
-  ): ResultAsync<
+  ): Effect.Effect<
     TypedWorkflowHandle<TContract["workflows"][TWorkflowName]>,
     WorkflowNotFoundError | RuntimeClientError
   > {
     type Ok = TypedWorkflowHandle<TContract["workflows"][TWorkflowName]>;
     type Err = WorkflowNotFoundError | RuntimeClientError;
-    const work = async (): Promise<Result<Ok, Err>> => {
-      const definition = this.contract.workflows[workflowName];
-      if (!definition) {
-        return err(createWorkflowNotFoundError(workflowName, this.contract));
-      }
 
-      try {
-        const handle = this.client.workflow.getHandle(workflowId);
-        return ok(this.createTypedHandle(handle, definition) as Ok);
-      } catch (error) {
-        return err(createRuntimeClientError("getHandle", error));
-      }
-    };
-    return makeResultAsync(work);
+    const definition = this.contract.workflows[workflowName];
+    if (!definition) {
+      return Effect.fail(createWorkflowNotFoundError(workflowName, this.contract));
+    }
+    const self = this;
+    return wrapClientEffect<Ok, Err>(
+      Effect.try({
+        try: () => {
+          const handle = self.client.workflow.getHandle(workflowId);
+          return self.createTypedHandle(handle, definition) as Ok;
+        },
+        catch: (error) => createRuntimeClientError("getHandle", error) as Err,
+      }),
+    );
   }
 
   private createTypedHandle<TWorkflow extends AnyWorkflowDefinition>(
@@ -775,7 +723,7 @@ export class TypedClient<TContract extends ContractDefinition> {
       queries,
       signals,
       updates,
-      result: (): ResultAsync<
+      result: (): Effect.Effect<
         ClientInferOutput<TWorkflow>,
         | WorkflowValidationError
         | WorkflowFailedError
@@ -788,55 +736,75 @@ export class TypedClient<TContract extends ContractDefinition> {
           | WorkflowFailedError
           | WorkflowExecutionNotFoundError
           | RuntimeClientError;
-        const work = async (): Promise<Result<Ok, Err>> => {
-          try {
-            const result = await workflowHandle.result();
-            const outputResult = await definition.output["~standard"].validate(result);
-            if (outputResult.issues) {
-              return err(
-                new WorkflowValidationError(
-                  workflowHandle.workflowId,
-                  "output",
-                  outputResult.issues,
-                ),
-              );
-            }
-            return ok(outputResult.value as Ok);
-          } catch (error) {
-            return err(classifyResultError("result", error, workflowHandle.workflowId));
-          }
-        };
-        return makeResultAsync(work);
+        return wrapClientEffect<Ok, Err>(
+          pipe(
+            Effect.tryPromise({
+              try: () => workflowHandle.result(),
+              catch: (error) =>
+                classifyResultError("result", error, workflowHandle.workflowId) as Err,
+            }),
+            Effect.flatMap((result) =>
+              pipe(
+                Effect.tryPromise({
+                  try: () => Promise.resolve(definition.output["~standard"].validate(result)),
+                  catch: (error) => createRuntimeClientError("result.validateOutput", error) as Err,
+                }),
+                Effect.flatMap((outputResult) => {
+                  if (outputResult.issues) {
+                    return Effect.fail<Err>(
+                      new WorkflowValidationError(
+                        workflowHandle.workflowId,
+                        "output",
+                        outputResult.issues,
+                      ),
+                    );
+                  }
+                  return Effect.succeed(outputResult.value as Ok);
+                }),
+              ),
+            ),
+          ),
+        );
       },
       terminate: (
         reason?: string,
-      ): ResultAsync<void, WorkflowExecutionNotFoundError | RuntimeClientError> =>
-        ResultAsync.fromPromise(workflowHandle.terminate(reason), (error) =>
-          classifyHandleError("terminate", error, workflowHandle.workflowId),
-        ).map(() => undefined),
-      cancel: (): ResultAsync<void, WorkflowExecutionNotFoundError | RuntimeClientError> =>
-        ResultAsync.fromPromise(workflowHandle.cancel(), (error) =>
-          classifyHandleError("cancel", error, workflowHandle.workflowId),
-        ).map(() => undefined),
-      describe: (): ResultAsync<
+      ): Effect.Effect<void, WorkflowExecutionNotFoundError | RuntimeClientError> =>
+        pipe(
+          Effect.tryPromise({
+            try: () => workflowHandle.terminate(reason),
+            catch: (error) => classifyHandleError("terminate", error, workflowHandle.workflowId),
+          }),
+          Effect.map(() => undefined),
+        ),
+      cancel: (): Effect.Effect<void, WorkflowExecutionNotFoundError | RuntimeClientError> =>
+        pipe(
+          Effect.tryPromise({
+            try: () => workflowHandle.cancel(),
+            catch: (error) => classifyHandleError("cancel", error, workflowHandle.workflowId),
+          }),
+          Effect.map(() => undefined),
+        ),
+      describe: (): Effect.Effect<
         Awaited<ReturnType<WorkflowHandle["describe"]>>,
         WorkflowExecutionNotFoundError | RuntimeClientError
       > =>
-        ResultAsync.fromPromise(workflowHandle.describe(), (error) =>
-          classifyHandleError("describe", error, workflowHandle.workflowId),
-        ),
-      fetchHistory: (): ResultAsync<
+        Effect.tryPromise({
+          try: () => workflowHandle.describe(),
+          catch: (error) => classifyHandleError("describe", error, workflowHandle.workflowId),
+        }),
+      fetchHistory: (): Effect.Effect<
         Awaited<ReturnType<WorkflowHandle["fetchHistory"]>>,
         WorkflowExecutionNotFoundError | RuntimeClientError
       > =>
-        ResultAsync.fromPromise(workflowHandle.fetchHistory(), (error) =>
-          classifyHandleError("fetchHistory", error, workflowHandle.workflowId),
-        ),
+        Effect.tryPromise({
+          try: () => workflowHandle.fetchHistory(),
+          catch: (error) => classifyHandleError("fetchHistory", error, workflowHandle.workflowId),
+        }),
     };
   }
 }
 
-function createRuntimeClientError(operation: string, error: unknown): RuntimeClientError {
+function createRuntimeClientError(operation: string, error?: unknown): RuntimeClientError {
   return new RuntimeClientError(operation, error);
 }
 
@@ -881,10 +849,10 @@ type ProxyOptions<TDef extends DefWithInput, TValidationError extends Error> = {
 };
 
 /**
- * Build a `{ name: (args) => ResultAsync<...> }` proxy for a contract's
+ * Build a `{ name: (args) => Effect<...> }` proxy for a contract's
  * queries/signals/updates. The three call sites differ only in how they
  * invoke Temporal and whether they validate output, so the shared
- * input-validate → invoke → output-validate → wrap-Result pipeline lives
+ * input-validate → invoke → output-validate → wrap-Effect pipeline lives
  * here once.
  */
 function buildValidatedProxy<TDef extends DefWithInput, TValidationError extends Error>({
@@ -898,13 +866,16 @@ function buildValidatedProxy<TDef extends DefWithInput, TValidationError extends
   string,
   (
     args: unknown,
-  ) => ResultAsync<unknown, TValidationError | WorkflowExecutionNotFoundError | RuntimeClientError>
+  ) => Effect.Effect<
+    unknown,
+    TValidationError | WorkflowExecutionNotFoundError | RuntimeClientError
+  >
 > {
   const proxy: Record<
     string,
     (
       args: unknown,
-    ) => ResultAsync<
+    ) => Effect.Effect<
       unknown,
       TValidationError | WorkflowExecutionNotFoundError | RuntimeClientError
     >
@@ -913,30 +884,47 @@ function buildValidatedProxy<TDef extends DefWithInput, TValidationError extends
 
   for (const [name, def] of Object.entries(defs)) {
     proxy[name] = (args) => {
-      const work = async (): Promise<
-        Result<unknown, TValidationError | WorkflowExecutionNotFoundError | RuntimeClientError>
-      > => {
-        const inputResult = await def.input["~standard"].validate(args);
-        if (inputResult.issues) {
-          return err(makeValidationError(name, "input", inputResult.issues));
-        }
-
-        try {
-          const result = await invoke(name, inputResult.value);
-          const outputSchema = validateOutput(def);
-          if (!outputSchema) {
-            return ok(result);
-          }
-          const outputResult = await outputSchema["~standard"].validate(result);
-          if (outputResult.issues) {
-            return err(makeValidationError(name, "output", outputResult.issues));
-          }
-          return ok(outputResult.value);
-        } catch (error) {
-          return err(classifyHandleError(operation, error, workflowId));
-        }
-      };
-      return makeResultAsync(work);
+      type Err = TValidationError | WorkflowExecutionNotFoundError | RuntimeClientError;
+      return wrapClientEffect<unknown, Err>(
+        pipe(
+          Effect.tryPromise({
+            try: () => Promise.resolve(def.input["~standard"].validate(args)),
+            catch: (error) => new RuntimeClientError(operation, error) as Err,
+          }),
+          Effect.flatMap((inputResult) => {
+            if (inputResult.issues) {
+              return Effect.fail<Err>(makeValidationError(name, "input", inputResult.issues));
+            }
+            return pipe(
+              Effect.tryPromise({
+                try: () => invoke(name, inputResult.value),
+                catch: (error) => classifyHandleError(operation, error, workflowId) as Err,
+              }),
+              Effect.flatMap((result) => {
+                const outputSchema = validateOutput(def);
+                if (!outputSchema) {
+                  return Effect.succeed(result);
+                }
+                return pipe(
+                  Effect.tryPromise({
+                    try: () => Promise.resolve(outputSchema["~standard"].validate(result)),
+                    catch: (error) =>
+                      new RuntimeClientError(`${operation}.validateOutput`, error) as Err,
+                  }),
+                  Effect.flatMap((outputResult) => {
+                    if (outputResult.issues) {
+                      return Effect.fail<Err>(
+                        makeValidationError(name, "output", outputResult.issues),
+                      );
+                    }
+                    return Effect.succeed(outputResult.value);
+                  }),
+                );
+              }),
+            );
+          }),
+        ),
+      );
     };
   }
 

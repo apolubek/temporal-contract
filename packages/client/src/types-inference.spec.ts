@@ -17,18 +17,20 @@
  * file.
  */
 import { describe, expectTypeOf, it } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import { defineContract, defineSignal, defineWorkflow } from "@temporal-contract/contract";
 import type { TypedSignalWithStartOptions, TypedWorkflowStartOptions } from "./client.js";
+
+const ss = Schema.standardSchemaV1;
 
 const contractWithSignal = defineContract({
   taskQueue: "q",
   workflows: {
     hasSignal: defineWorkflow({
-      input: z.object({ a: z.string() }),
-      output: z.string(),
+      input: ss(Schema.Struct({ a: Schema.String })),
+      output: ss(Schema.String),
       signals: {
-        cancel: defineSignal({ input: z.object({ reason: z.string() }) }),
+        cancel: defineSignal({ input: ss(Schema.Struct({ reason: Schema.String })) }),
       },
     }),
   },
@@ -38,8 +40,8 @@ const contractNoSignals = defineContract({
   taskQueue: "q",
   workflows: {
     bare: defineWorkflow({
-      input: z.object({ a: z.string() }),
-      output: z.string(),
+      input: ss(Schema.Struct({ a: Schema.String })),
+      output: ss(Schema.String),
     }),
   },
 });
@@ -47,12 +49,12 @@ const contractNoSignals = defineContract({
 describe("startWorkflow argument inference (audit fix #2)", () => {
   it("infers `args` to the workflow's input schema (not unknown)", () => {
     type Options = TypedWorkflowStartOptions<typeof contractNoSignals, "bare">;
-    expectTypeOf<Options["args"]>().toEqualTypeOf<{ a: string }>();
+    expectTypeOf<Options["args"]>().toEqualTypeOf<{ readonly a: string }>();
   });
 
   it("preserves a declared signal's input schema for signalArgs", () => {
     type Options = TypedSignalWithStartOptions<typeof contractWithSignal, "hasSignal", "cancel">;
-    expectTypeOf<Options["signalArgs"]>().toEqualTypeOf<{ reason: string }>();
+    expectTypeOf<Options["signalArgs"]>().toEqualTypeOf<{ readonly reason: string }>();
   });
 });
 

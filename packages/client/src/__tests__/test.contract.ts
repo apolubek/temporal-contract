@@ -6,7 +6,9 @@ import {
   defineUpdate,
   defineWorkflow,
 } from "@temporal-contract/contract";
-import { z } from "zod";
+import { Schema } from "effect";
+
+const ss = Schema.standardSchemaV1;
 
 /**
  * Test contract for client integration tests
@@ -17,65 +19,41 @@ export const testContract = defineContract({
   workflows: {
     // Simple workflow for basic testing
     simpleWorkflow: defineWorkflow({
-      input: z.object({
-        value: z.string(),
-      }),
-      output: z.object({
-        result: z.string(),
-      }),
+      input: ss(Schema.Struct({ value: Schema.String })),
+      output: ss(Schema.Struct({ result: Schema.String })),
     }),
 
     // Workflow with signals, queries, and updates
     interactiveWorkflow: defineWorkflow({
-      input: z.object({
-        initialValue: z.number(),
-      }),
-      output: z.object({
-        finalValue: z.number(),
-      }),
+      input: ss(Schema.Struct({ initialValue: Schema.Number })),
+      output: ss(Schema.Struct({ finalValue: Schema.Number })),
       signals: {
         increment: defineSignal({
-          input: z.object({
-            amount: z.number(),
-          }),
+          input: ss(Schema.Struct({ amount: Schema.Number })),
         }),
       },
       queries: {
         getCurrentValue: defineQuery({
-          input: z.object({}),
-          output: z.object({
-            value: z.number(),
-          }),
+          input: ss(Schema.Struct({})),
+          output: ss(Schema.Struct({ value: Schema.Number })),
         }),
       },
       updates: {
         multiply: defineUpdate({
-          input: z.object({
-            factor: z.number(),
-          }),
-          output: z.object({
-            newValue: z.number(),
-          }),
+          input: ss(Schema.Struct({ factor: Schema.Number })),
+          output: ss(Schema.Struct({ newValue: Schema.Number })),
         }),
       },
     }),
 
     // Workflow with activities
     workflowWithActivity: defineWorkflow({
-      input: z.object({
-        message: z.string(),
-      }),
-      output: z.object({
-        result: z.string(),
-      }),
+      input: ss(Schema.Struct({ message: Schema.String })),
+      output: ss(Schema.Struct({ result: Schema.String })),
       activities: {
         processMessage: defineActivity({
-          input: z.object({
-            message: z.string(),
-          }),
-          output: z.object({
-            processed: z.string(),
-          }),
+          input: ss(Schema.Struct({ message: Schema.String })),
+          output: ss(Schema.Struct({ processed: Schema.String })),
         }),
       },
     }),
@@ -83,10 +61,8 @@ export const testContract = defineContract({
   activities: {
     // Global activity available to all workflows
     logMessage: defineActivity({
-      input: z.object({
-        message: z.string(),
-      }),
-      output: z.object({}),
+      input: ss(Schema.Struct({ message: Schema.String })),
+      output: ss(Schema.Struct({})),
     }),
   },
 });

@@ -13,12 +13,12 @@
     "@temporal-contract/worker": "workspace:*",
     "@temporalio/worker": "catalog:",
     "@temporalio/workflow": "catalog:",
-    "neverthrow": "catalog:",
+    "effect": "catalog:",
     "pino": "catalog:",
-    "pino-pretty": "catalog:",
-    "zod": "catalog:"
+    "pino-pretty": "catalog:"
   },
   "devDependencies": {
+    "@standard-schema/spec": "catalog:",
     "@temporal-contract/client": "workspace:*",
     "@temporal-contract/testing": "workspace:*",
     "@temporal-contract/tsconfig": "workspace:*",

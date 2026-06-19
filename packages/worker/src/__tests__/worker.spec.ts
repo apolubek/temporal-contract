@@ -2,7 +2,7 @@ import { describe, expect, vi, beforeEach } from "vitest";
 import { Worker } from "@temporalio/worker";
 import { TypedClient, WorkflowValidationError } from "@temporal-contract/client";
 import { it as baseIt } from "@temporal-contract/testing/extension";
-import { okAsync, errAsync } from "neverthrow";
+import { Effect, Either } from "effect";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { testContract } from "./test.contract.js";
@@ -69,14 +69,14 @@ const activities = declareActivitiesHandler({
 
     workflowWithActivities: {
       processPayment: ({ amount }) => {
-        return okAsync({
+        return Effect.succeed({
           transactionId: `TXN-${amount}-${Date.now()}`,
           success: amount > 0,
         });
       },
 
       validateOrder: ({ orderId }) => {
-        return okAsync({
+        return Effect.succeed({
           valid: orderId.startsWith("ORD-"),
         });
       },
@@ -92,12 +92,12 @@ const activities = declareActivitiesHandler({
 
     logMessage: ({ message }) => {
       logMessages.push(message);
-      return okAsync({});
+      return Effect.succeed({});
     },
 
     failableActivity: ({ shouldFail }) => {
       if (shouldFail) {
-        return errAsync(
+        return Effect.fail(
           ApplicationFailure.create({
             type: "ACTIVITY_FAILED",
             message: "Activity was configured to fail",
@@ -105,7 +105,7 @@ const activities = declareActivitiesHandler({
           }),
         );
       }
-      return okAsync({ success: true });
+      return Effect.succeed({ success: true });
     },
   },
 });
@@ -125,15 +125,19 @@ describe("Worker Package - Integration Tests", () => {
       const input = { value: "test-data" };
 
       // WHEN
-      const result = await client.executeWorkflow("simpleWorkflow", {
-        workflowId: `simple-${Date.now()}`,
-        args: input,
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.executeWorkflow("simpleWorkflow", {
+            workflowId: `simple-${Date.now()}`,
+            args: input,
+          }),
+        ),
+      );
 
       // THEN
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({
           result: "Processed: test-data",
         });
       }
@@ -146,22 +150,26 @@ describe("Worker Package - Integration Tests", () => {
       const workflowId = `simple-async-${Date.now()}`;
 
       // WHEN
-      const handleResult = await client.startWorkflow("simpleWorkflow", {
-        workflowId,
-        args: input,
-      });
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          client.startWorkflow("simpleWorkflow", {
+            workflowId,
+            args: input,
+          }),
+        ),
+      );
 
       // THEN
-      expect(handleResult.isOk()).toBe(true);
-      if (!handleResult.isOk()) throw new Error("Expected Ok result");
+      expect(Either.isRight(handleResult)).toBe(true);
+      if (!Either.isRight(handleResult)) throw new Error("Expected Right result");
 
-      const handle = handleResult.value;
+      const handle = handleResult.right;
       expect(handle.workflowId).toBe(workflowId);
 
-      const result = await handle.result();
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({
+      const result = await Effect.runPromise(Effect.either(handle.result()));
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({
           result: "Processed: async-test",
         });
       }
@@ -172,23 +180,27 @@ describe("Worker Package - Integration Tests", () => {
       const input = { value: "get-handle-test" };
       const workflowId = `simple-handle-${Date.now()}`;
 
-      await client.startWorkflow("simpleWorkflow", {
-        workflowId,
-        args: input,
-      });
+      await Effect.runPromise(
+        client.startWorkflow("simpleWorkflow", {
+          workflowId,
+          args: input,
+        }),
+      );
 
       // WHEN
-      const handleResult = await client.getHandle("simpleWorkflow", workflowId);
+      const handleResult = await Effect.runPromise(
+        Effect.either(client.getHandle("simpleWorkflow", workflowId)),
+      );
 
       // THEN
-      expect(handleResult.isOk()).toBe(true);
-      if (!handleResult.isOk()) throw new Error("Expected Ok result");
+      expect(Either.isRight(handleResult)).toBe(true);
+      if (!Either.isRight(handleResult)) throw new Error("Expected Right result");
 
-      const handle = handleResult.value;
-      const result = await handle.result();
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({
+      const handle = handleResult.right;
+      const result = await Effect.runPromise(Effect.either(handle.result()));
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({
           result: "Processed: get-handle-test",
         });
       }
@@ -204,15 +216,19 @@ describe("Worker Package - Integration Tests", () => {
       };
 
       // WHEN
-      const result = await client.executeWorkflow("workflowWithActivities", {
-        workflowId: `order-${Date.now()}`,
-        args: input,
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.executeWorkflow("workflowWithActivities", {
+            workflowId: `order-${Date.now()}`,
+            args: input,
+          }),
+        ),
+      );
 
       // THEN
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({
           orderId: "ORD-123",
           status: "success",
           transactionId: expect.stringContaining("TXN-100"),
@@ -233,15 +249,19 @@ describe("Worker Package - Integration Tests", () => {
       };
 
       // WHEN
-      const result = await client.executeWorkflow("workflowWithActivities", {
-        workflowId: `order-invalid-${Date.now()}`,
-        args: input,
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.executeWorkflow("workflowWithActivities", {
+            workflowId: `order-invalid-${Date.now()}`,
+            args: input,
+          }),
+        ),
+      );
 
       // THEN
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({
           orderId: "INVALID-123",
           status: "failed",
           reason: "Invalid order ID",
@@ -257,15 +277,19 @@ describe("Worker Package - Integration Tests", () => {
       };
 
       // WHEN
-      const result = await client.executeWorkflow("workflowWithActivities", {
-        workflowId: `order-payment-fail-${Date.now()}`,
-        args: input,
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.executeWorkflow("workflowWithActivities", {
+            workflowId: `order-payment-fail-${Date.now()}`,
+            args: input,
+          }),
+        ),
+      );
 
       // THEN
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({
           orderId: "ORD-456",
           status: "failed",
           reason: "Payment failed",
@@ -282,15 +306,19 @@ describe("Worker Package - Integration Tests", () => {
       };
 
       // WHEN/THEN - Use type assertion to bypass compile-time check for runtime validation test
-      const execution = await client.executeWorkflow("simpleWorkflow", {
-        workflowId: `invalid-input-${Date.now()}`,
-        // @ts-expect-error Testing invalid input
-        args: invalidInput,
-      });
+      const execution = await Effect.runPromise(
+        Effect.either(
+          client.executeWorkflow("simpleWorkflow", {
+            workflowId: `invalid-input-${Date.now()}`,
+            // @ts-expect-error Testing invalid input
+            args: invalidInput,
+          }),
+        ),
+      );
 
-      expect(execution.isErr()).toBe(true);
-      if (execution.isErr()) {
-        expect(execution.error).toBeInstanceOf(WorkflowValidationError);
+      expect(Either.isLeft(execution)).toBe(true);
+      if (Either.isLeft(execution)) {
+        expect(execution.left).toBeInstanceOf(WorkflowValidationError);
       }
     });
 
@@ -305,13 +333,17 @@ describe("Worker Package - Integration Tests", () => {
       };
 
       // WHEN
-      const result = await client.executeWorkflow("workflowWithActivities", {
-        workflowId: `validate-activity-${Date.now()}`,
-        args: input,
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.executeWorkflow("workflowWithActivities", {
+            workflowId: `validate-activity-${Date.now()}`,
+            args: input,
+          }),
+        ),
+      );
 
       // THEN - Should succeed with proper validation
-      expect(result.isOk()).toBe(true);
+      expect(Either.isRight(result)).toBe(true);
     });
   });
 
@@ -321,15 +353,19 @@ describe("Worker Package - Integration Tests", () => {
       const input = { count: 3 };
 
       // WHEN
-      const result = await client.executeWorkflow("parentWorkflow", {
-        workflowId: `parent-${Date.now()}`,
-        args: input,
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.executeWorkflow("parentWorkflow", {
+            workflowId: `parent-${Date.now()}`,
+            args: input,
+          }),
+        ),
+      );
 
       // THEN
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({
           results: ["Child 0 completed", "Child 1 completed", "Child 2 completed"],
         });
       }
@@ -349,24 +385,28 @@ describe("Worker Package - Integration Tests", () => {
     it("should send signal to workflow and modify state", async ({ client }) => {
       // GIVEN
       const workflowId = `signal-test-${Date.now()}`;
-      const handleResult = await client.startWorkflow("interactiveWorkflow", {
-        workflowId,
-        args: { initialValue: 10 },
-      });
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          client.startWorkflow("interactiveWorkflow", {
+            workflowId,
+            args: { initialValue: 10 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
-      if (!handleResult.isOk()) throw new Error("Expected Ok result");
-      const handle = handleResult.value;
+      expect(Either.isRight(handleResult)).toBe(true);
+      if (!Either.isRight(handleResult)) throw new Error("Expected Right result");
+      const handle = handleResult.right;
 
       // WHEN - Send signals to increment value
-      await handle.signals.increment({ amount: 5 });
-      await handle.signals.increment({ amount: 3 });
+      await Effect.runPromise(handle.signals.increment({ amount: 5 }));
+      await Effect.runPromise(handle.signals.increment({ amount: 3 }));
 
       // THEN - Workflow should complete with updated value
-      const result = await handle.result();
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({
+      const result = await Effect.runPromise(Effect.either(handle.result()));
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({
           finalValue: 18, // 10 + 5 + 3
         });
       }
@@ -375,58 +415,70 @@ describe("Worker Package - Integration Tests", () => {
     it("should query workflow state", async ({ client }) => {
       // GIVEN - Start workflow with sleep to allow time for query
       const workflowId = `query-test-${Date.now()}`;
-      const handleResult = await client.startWorkflow("interactiveWorkflow", {
-        workflowId,
-        args: { initialValue: 42 },
-      });
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          client.startWorkflow("interactiveWorkflow", {
+            workflowId,
+            args: { initialValue: 42 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
-      if (!handleResult.isOk()) throw new Error("Expected Ok result");
-      const handle = handleResult.value;
+      expect(Either.isRight(handleResult)).toBe(true);
+      if (!Either.isRight(handleResult)) throw new Error("Expected Right result");
+      const handle = handleResult.right;
 
       // WHEN - Query the current value
-      const queryResult = await handle.queries.getCurrentValue({});
+      const queryResult = await Effect.runPromise(
+        Effect.either(handle.queries.getCurrentValue({})),
+      );
 
       // THEN - Should return current value
-      expect(queryResult.isOk()).toBe(true);
-      if (queryResult.isOk()) {
-        expect(queryResult.value).toEqual({
+      expect(Either.isRight(queryResult)).toBe(true);
+      if (Either.isRight(queryResult)) {
+        expect(queryResult.right).toEqual({
           value: 42,
         });
       }
 
       // Wait for workflow to complete
-      await handle.result();
+      await Effect.runPromise(handle.result());
     });
 
     it("should send update to workflow and get returned value", async ({ client }) => {
       // GIVEN
       const workflowId = `update-test-${Date.now()}`;
-      const handleResult = await client.startWorkflow("interactiveWorkflow", {
-        workflowId,
-        args: { initialValue: 5 },
-      });
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          client.startWorkflow("interactiveWorkflow", {
+            workflowId,
+            args: { initialValue: 5 },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
-      if (!handleResult.isOk()) throw new Error("Expected Ok result");
-      const handle = handleResult.value;
+      expect(Either.isRight(handleResult)).toBe(true);
+      if (!Either.isRight(handleResult)) throw new Error("Expected Right result");
+      const handle = handleResult.right;
 
       // WHEN - Send update to multiply value
-      const updateResult = await handle.updates.multiply({ factor: 3 });
+      const updateResult = await Effect.runPromise(
+        Effect.either(handle.updates.multiply({ factor: 3 })),
+      );
 
       // THEN - Update should return the new value
-      expect(updateResult.isOk()).toBe(true);
-      if (updateResult.isOk()) {
-        expect(updateResult.value).toEqual({
+      expect(Either.isRight(updateResult)).toBe(true);
+      if (Either.isRight(updateResult)) {
+        expect(updateResult.right).toEqual({
           newValue: 15, // 5 * 3
         });
       }
 
       // Workflow should complete with the multiplied value
-      const result = await handle.result();
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({
+      const result = await Effect.runPromise(Effect.either(handle.result()));
+      expect(Either.isRight(result)).toBe(true);
+      if (Either.isRight(result)) {
+        expect(result.right).toEqual({
           finalValue: 15,
         });
       }
@@ -437,22 +489,26 @@ describe("Worker Package - Integration Tests", () => {
     it("should describe a running workflow", async ({ client }) => {
       // GIVEN
       const workflowId = `describe-test-${Date.now()}`;
-      const handleResult = await client.startWorkflow("simpleWorkflow", {
-        workflowId,
-        args: { value: "describe-me" },
-      });
+      const handleResult = await Effect.runPromise(
+        Effect.either(
+          client.startWorkflow("simpleWorkflow", {
+            workflowId,
+            args: { value: "describe-me" },
+          }),
+        ),
+      );
 
-      expect(handleResult.isOk()).toBe(true);
-      if (!handleResult.isOk()) throw new Error("Expected Ok result");
-      const handle = handleResult.value;
+      expect(Either.isRight(handleResult)).toBe(true);
+      if (!Either.isRight(handleResult)) throw new Error("Expected Right result");
+      const handle = handleResult.right;
 
       // WHEN
-      const describeResult = await handle.describe();
+      const describeResult = await Effect.runPromise(Effect.either(handle.describe()));
 
       // THEN
-      expect(describeResult.isOk()).toBe(true);
-      if (describeResult.isOk()) {
-        expect(describeResult.value).toEqual(
+      expect(Either.isRight(describeResult)).toBe(true);
+      if (Either.isRight(describeResult)) {
+        expect(describeResult.right).toEqual(
           expect.objectContaining({
             workflowId,
             type: "simpleWorkflow",
@@ -461,7 +517,7 @@ describe("Worker Package - Integration Tests", () => {
       }
 
       // Wait for workflow to complete
-      await handle.result();
+      await Effect.runPromise(handle.result());
     });
   });
 
@@ -471,20 +527,24 @@ describe("Worker Package - Integration Tests", () => {
       const input = { shouldFail: true };
 
       // WHEN
-      const result = await client.executeWorkflow("workflowWithFailableActivity", {
-        workflowId: `error-handling-${Date.now()}`,
-        args: input,
-      });
+      const result = await Effect.runPromise(
+        Effect.either(
+          client.executeWorkflow("workflowWithFailableActivity", {
+            workflowId: `error-handling-${Date.now()}`,
+            args: input,
+          }),
+        ),
+      );
 
       // THEN — at the workflow boundary Temporal wraps the activity's
       // ApplicationFailure in an ActivityFailure (cause is the original
       // ApplicationFailure with the type/message/details preserved).
-      expect(result.isErr()).toBe(true);
-      if (result.isOk()) throw new Error("Expected error result");
-      const error = result.error;
-      expect(error.message).toMatch(/failableActivity failed/);
-      // Inner cause carries the ApplicationFailure from the activity.
-      expect((error as { cause?: unknown }).cause).toBeInstanceOf(ApplicationFailure);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) {
+        expect(result.left.message).toMatch(/failableActivity failed/);
+        // Inner cause carries the ApplicationFailure from the activity.
+        expect((result.left as { cause?: unknown }).cause).toBeInstanceOf(ApplicationFailure);
+      }
     });
   });
 });

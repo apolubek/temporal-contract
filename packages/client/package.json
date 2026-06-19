@@ -64,7 +64,7 @@
     "@temporalio/workflow": "catalog:",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
-    "neverthrow": "catalog:",
+    "effect": "catalog:",
     "tsdown": "catalog:",
     "typedoc": "catalog:",
     "typedoc-plugin-markdown": "catalog:",
@@ -75,7 +75,7 @@
   "peerDependencies": {
     "@temporalio/client": "^1",
     "@temporalio/common": "^1",
-    "neverthrow": "^8"
+    "effect": "^3"
   },
   "engines": {
     "node": ">=22.19.0"

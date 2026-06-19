@@ -7,37 +7,39 @@
  * type errors rather than running silently with the default options.
  */
 import { describe, expectTypeOf, it } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import { defineActivity, defineContract, defineWorkflow } from "@temporal-contract/contract";
 import type { ActivityOptions } from "@temporalio/workflow";
 import { declareWorkflow } from "./workflow.js";
+
+const ss = Schema.standardSchemaV1;
 
 const contract = defineContract({
   taskQueue: "tq",
   workflows: {
     processOrder: defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       activities: {
         chargePayment: defineActivity({
-          input: z.object({ amount: z.number() }),
-          output: z.object({ ok: z.boolean() }),
+          input: ss(Schema.Struct({ amount: Schema.Number })),
+          output: ss(Schema.Struct({ ok: Schema.Boolean })),
         }),
         validateOrder: defineActivity({
-          input: z.object({ orderId: z.string() }),
-          output: z.object({ valid: z.boolean() }),
+          input: ss(Schema.Struct({ orderId: Schema.String })),
+          output: ss(Schema.Struct({ valid: Schema.Boolean })),
         }),
       },
     }),
     other: defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
     }),
   },
   activities: {
     log: defineActivity({
-      input: z.object({ message: z.string() }),
-      output: z.object({}),
+      input: ss(Schema.Struct({ message: Schema.String })),
+      output: ss(Schema.Struct({})),
     }),
   },
 });

@@ -8,11 +8,11 @@ import type {
   ScheduleSpec,
 } from "@temporalio/client";
 import type { ContractDefinition } from "@temporal-contract/contract";
-import { ResultAsync, type Result, ok, err } from "neverthrow";
+import { Effect, Either, pipe } from "effect";
 import type { TypedSearchAttributeMap } from "./client.js";
 import type { ClientInferInput } from "./types.js";
 import { RuntimeClientError, WorkflowNotFoundError, WorkflowValidationError } from "./errors.js";
-import { makeResultAsync, toTypedSearchAttributes } from "./internal.js";
+import { wrapClientEffect, toTypedSearchAttributes } from "./internal.js";
 
 /**
  * Workflow-action–level overrides forwarded to Temporal's
@@ -83,22 +83,21 @@ export type TypedScheduleCreateOptions<
 /**
  * Typed handle to a schedule. Mirrors Temporal's `ScheduleHandle` lifecycle
  * methods (`pause`, `unpause`, `trigger`, `describe`, `delete`) wrapped in
- * the neverthrow ResultAsync pattern so call sites match the rest of the
- * typed client.
+ * the Effect pattern so call sites match the rest of the typed client.
  */
 export type TypedScheduleHandle = {
   /** This schedule's identifier. */
   readonly scheduleId: string;
   /** Pause the schedule. Optional note becomes part of the audit trail. */
-  pause: (note?: string) => ResultAsync<void, RuntimeClientError>;
+  pause: (note?: string) => Effect.Effect<void, RuntimeClientError>;
   /** Resume a paused schedule. */
-  unpause: (note?: string) => ResultAsync<void, RuntimeClientError>;
+  unpause: (note?: string) => Effect.Effect<void, RuntimeClientError>;
   /** Fire the schedule's action immediately. */
-  trigger: (overlap?: ScheduleOverlapPolicy) => ResultAsync<void, RuntimeClientError>;
+  trigger: (overlap?: ScheduleOverlapPolicy) => Effect.Effect<void, RuntimeClientError>;
   /** Delete the schedule. */
-  delete: () => ResultAsync<void, RuntimeClientError>;
+  delete: () => Effect.Effect<void, RuntimeClientError>;
   /** Fetch the schedule's current description from the server. */
-  describe: () => ResultAsync<ScheduleDescription, RuntimeClientError>;
+  describe: () => Effect.Effect<ScheduleDescription, RuntimeClientError>;
 };
 
 /**
@@ -124,78 +123,100 @@ export class TypedScheduleClient<TContract extends ContractDefinition> {
   create<TWorkflowName extends keyof TContract["workflows"] & string>(
     workflowName: TWorkflowName,
     options: TypedScheduleCreateOptions<TContract, TWorkflowName>,
-  ): ResultAsync<
+  ): Effect.Effect<
     TypedScheduleHandle,
     WorkflowNotFoundError | WorkflowValidationError | RuntimeClientError
   > {
     type Ok = TypedScheduleHandle;
     type Err = WorkflowNotFoundError | WorkflowValidationError | RuntimeClientError;
-    const work = async (): Promise<Result<Ok, Err>> => {
-      const definition = this.contract.workflows[workflowName];
-      if (!definition) {
-        return err(new WorkflowNotFoundError(workflowName, Object.keys(this.contract.workflows)));
-      }
 
-      const inputResult = await definition.input["~standard"].validate(options.args);
-      if (inputResult.issues) {
-        return err(new WorkflowValidationError(workflowName, "input", inputResult.issues));
-      }
+    return wrapClientEffect<Ok, Err>(
+      pipe(
+        Effect.sync(() => {
+          const definition = this.contract.workflows[workflowName];
+          if (!definition) {
+            return Either.left<Err>(
+              new WorkflowNotFoundError(workflowName, Object.keys(this.contract.workflows)),
+            );
+          }
+          return Either.right(definition);
+        }),
+        Effect.flatMap((defEither) => {
+          if (Either.isLeft(defEither)) {
+            return Effect.fail<Err>(defEither.left);
+          }
+          const definition = defEither.right;
+          return pipe(
+            Effect.tryPromise({
+              try: () => Promise.resolve(definition.input["~standard"].validate(options.args)),
+              catch: (error) =>
+                new RuntimeClientError("schedule.create.validateInput", error) as Err,
+            }),
+            Effect.flatMap((inputResult) => {
+              if (inputResult.issues) {
+                return Effect.fail<Err>(
+                  new WorkflowValidationError(workflowName, "input", inputResult.issues),
+                );
+              }
 
-      // Translate typed search attributes for the spawned workflow runs.
-      // Lives on the schedule's `startWorkflow` action (workflow-level
-      // indexing), not on the schedule itself. Mirrors what
-      // `client.startWorkflow` does for direct starts so schedule-spawned
-      // runs share visibility with their direct-start counterparts.
-      const searchAttributesResult = toTypedSearchAttributes(
-        definition,
-        workflowName,
-        options.searchAttributes as Record<string, unknown> | undefined,
-      );
-      if (searchAttributesResult.isErr()) return err(searchAttributesResult.error);
-      const typedSearchAttributes = searchAttributesResult.value;
+              // Translate typed search attributes for the spawned workflow runs.
+              const searchAttributesResult = toTypedSearchAttributes(
+                definition,
+                workflowName,
+                options.searchAttributes as Record<string, unknown> | undefined,
+              );
+              if (Either.isLeft(searchAttributesResult)) {
+                return Effect.fail<Err>(searchAttributesResult.left);
+              }
+              const typedSearchAttributes = searchAttributesResult.right;
 
-      try {
-        const overrides = options.action ?? {};
-        const action: ScheduleOptionsStartWorkflowAction<never> = {
-          type: "startWorkflow",
-          workflowType: workflowName,
-          taskQueue: this.contract.taskQueue,
-          args: [inputResult.value] as never,
-          ...(typedSearchAttributes ? { typedSearchAttributes } : {}),
-          ...(overrides.workflowId !== undefined ? { workflowId: overrides.workflowId } : {}),
-          ...(overrides.workflowExecutionTimeout !== undefined
-            ? { workflowExecutionTimeout: overrides.workflowExecutionTimeout }
-            : {}),
-          ...(overrides.workflowRunTimeout !== undefined
-            ? { workflowRunTimeout: overrides.workflowRunTimeout }
-            : {}),
-          ...(overrides.workflowTaskTimeout !== undefined
-            ? { workflowTaskTimeout: overrides.workflowTaskTimeout }
-            : {}),
-          ...(overrides.retry !== undefined ? { retry: overrides.retry } : {}),
-          ...(overrides.memo !== undefined ? { memo: overrides.memo } : {}),
-          ...(overrides.staticDetails !== undefined
-            ? { staticDetails: overrides.staticDetails }
-            : {}),
-          ...(overrides.staticSummary !== undefined
-            ? { staticSummary: overrides.staticSummary }
-            : {}),
-        };
+              const overrides = options.action ?? {};
+              const action: ScheduleOptionsStartWorkflowAction<never> = {
+                type: "startWorkflow",
+                workflowType: workflowName,
+                taskQueue: this.contract.taskQueue,
+                args: [inputResult.value] as never,
+                ...(typedSearchAttributes ? { typedSearchAttributes } : {}),
+                ...(overrides.workflowId !== undefined ? { workflowId: overrides.workflowId } : {}),
+                ...(overrides.workflowExecutionTimeout !== undefined
+                  ? { workflowExecutionTimeout: overrides.workflowExecutionTimeout }
+                  : {}),
+                ...(overrides.workflowRunTimeout !== undefined
+                  ? { workflowRunTimeout: overrides.workflowRunTimeout }
+                  : {}),
+                ...(overrides.workflowTaskTimeout !== undefined
+                  ? { workflowTaskTimeout: overrides.workflowTaskTimeout }
+                  : {}),
+                ...(overrides.retry !== undefined ? { retry: overrides.retry } : {}),
+                ...(overrides.memo !== undefined ? { memo: overrides.memo } : {}),
+                ...(overrides.staticDetails !== undefined
+                  ? { staticDetails: overrides.staticDetails }
+                  : {}),
+                ...(overrides.staticSummary !== undefined
+                  ? { staticSummary: overrides.staticSummary }
+                  : {}),
+              };
 
-        const handle = await this.scheduleClient.create({
-          scheduleId: options.scheduleId,
-          spec: options.spec,
-          action,
-          ...(options.policies !== undefined ? { policies: options.policies } : {}),
-          ...(options.state !== undefined ? { state: options.state } : {}),
-          ...(options.memo !== undefined ? { memo: options.memo } : {}),
-        });
-        return ok(wrapScheduleHandle(handle));
-      } catch (error) {
-        return err(new RuntimeClientError("schedule.create", error));
-      }
-    };
-    return makeResultAsync(work);
+              return pipe(
+                Effect.tryPromise({
+                  try: () =>
+                    this.scheduleClient.create({
+                      scheduleId: options.scheduleId,
+                      spec: options.spec,
+                      action,
+                      ...(options.policies !== undefined ? { policies: options.policies } : {}),
+                      ...(options.state !== undefined ? { state: options.state } : {}),
+                      ...(options.memo !== undefined ? { memo: options.memo } : {}),
+                    }),
+                  catch: (error) => new RuntimeClientError("schedule.create", error) as Err,
+                }),
+                Effect.map((handle) => wrapScheduleHandle(handle)),
+              );
+            }),
+          );
+        }),
+      ),
+    );
   }
 
   /**
@@ -212,29 +233,41 @@ function wrapScheduleHandle(handle: ScheduleHandle): TypedScheduleHandle {
   return {
     scheduleId: handle.scheduleId,
     pause: (note) =>
-      ResultAsync.fromPromise(
-        handle.pause(note),
-        (error) => new RuntimeClientError("schedule.pause", error),
-      ).map(() => undefined),
-    unpause: (note) =>
-      ResultAsync.fromPromise(
-        handle.unpause(note),
-        (error) => new RuntimeClientError("schedule.unpause", error),
-      ).map(() => undefined),
-    trigger: (overlap) =>
-      ResultAsync.fromPromise(
-        handle.trigger(overlap),
-        (error) => new RuntimeClientError("schedule.trigger", error),
-      ).map(() => undefined),
-    delete: () =>
-      ResultAsync.fromPromise(
-        handle.delete(),
-        (error) => new RuntimeClientError("schedule.delete", error),
-      ).map(() => undefined),
-    describe: () =>
-      ResultAsync.fromPromise(
-        handle.describe(),
-        (error) => new RuntimeClientError("schedule.describe", error),
+      pipe(
+        Effect.tryPromise({
+          try: () => handle.pause(note),
+          catch: (error) => new RuntimeClientError("schedule.pause", error),
+        }),
+        Effect.map(() => undefined),
       ),
+    unpause: (note) =>
+      pipe(
+        Effect.tryPromise({
+          try: () => handle.unpause(note),
+          catch: (error) => new RuntimeClientError("schedule.unpause", error),
+        }),
+        Effect.map(() => undefined),
+      ),
+    trigger: (overlap) =>
+      pipe(
+        Effect.tryPromise({
+          try: () => handle.trigger(overlap),
+          catch: (error) => new RuntimeClientError("schedule.trigger", error),
+        }),
+        Effect.map(() => undefined),
+      ),
+    delete: () =>
+      pipe(
+        Effect.tryPromise({
+          try: () => handle.delete(),
+          catch: (error) => new RuntimeClientError("schedule.delete", error),
+        }),
+        Effect.map(() => undefined),
+      ),
+    describe: () =>
+      Effect.tryPromise({
+        try: () => handle.describe(),
+        catch: (error) => new RuntimeClientError("schedule.describe", error),
+      }),
   };
 }

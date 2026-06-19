@@ -13,10 +13,12 @@
  * Closes #179.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import type { ContinueAsNewOptions } from "@temporalio/workflow";
 import { defineActivity, defineContract, defineWorkflow } from "@temporal-contract/contract";
 import { WorkflowInputValidationError } from "./errors.js";
+
+const ss = Schema.standardSchemaV1;
 
 type CapturedCall = { options: ContinueAsNewOptions; args: unknown[] };
 
@@ -45,18 +47,18 @@ const contract = defineContract({
   taskQueue: "tq-current",
   workflows: {
     counter: defineWorkflow({
-      input: z.object({ n: z.number() }),
-      output: z.object({}),
+      input: ss(Schema.Struct({ n: Schema.Number })),
+      output: ss(Schema.Struct({})),
     }),
     other: defineWorkflow({
-      input: z.object({ id: z.string() }),
-      output: z.object({}),
+      input: ss(Schema.Struct({ id: Schema.String })),
+      output: ss(Schema.Struct({})),
     }),
   },
   activities: {
     log: defineActivity({
-      input: z.object({ message: z.string() }),
-      output: z.object({}),
+      input: ss(Schema.Struct({ message: Schema.String })),
+      output: ss(Schema.Struct({})),
     }),
   },
 });
@@ -65,8 +67,8 @@ const otherContract = defineContract({
   taskQueue: "tq-other",
   workflows: {
     archive: defineWorkflow({
-      input: z.object({ batchId: z.string() }),
-      output: z.object({}),
+      input: ss(Schema.Struct({ batchId: Schema.String })),
+      output: ss(Schema.Struct({})),
     }),
   },
 });
@@ -167,10 +169,6 @@ describe("context.continueAsNew", () => {
   });
 
   it("user options can override workflowType at runtime (boundary noted)", async () => {
-    // `WorkflowContext.continueAsNew` Omits `workflowType` and `taskQueue` from
-    // its options type, so typed call sites can't get here. The runtime is
-    // permissive — user options spread last — which lets power users override
-    // if they bypass the type. This test documents that boundary.
     const continueAsNew = createContinueAsNew(contract, "counter");
 
     await expect(
@@ -183,17 +181,7 @@ describe("context.continueAsNew", () => {
   });
 
   describe("cross-contract dispatch heuristic", () => {
-    // Same-workflow inputs that happen to share keys with a contract
-    // shouldn't be misrouted into the cross-contract branch. The dispatch
-    // requires both: (1) `arg1` looks contract-shaped (taskQueue: string,
-    // workflows: non-null object), AND (2) `arg2` is a string. None of the
-    // same-workflow signatures accept a string as `arg2`, so requiring it
-    // shrinks the false-positive surface to almost nothing.
-
     it("treats a same-workflow input with taskQueue+workflows keys as same-workflow (no string arg2)", async () => {
-      // Input shape that *looks* contract-y but is actually the workflow's
-      // own payload. With only the loose two-key check, this would have
-      // been misclassified.
       const treacherousInput = {
         taskQueue: "hostile",
         workflows: { counter: { input: { "~standard": { validate: () => null } } } },
@@ -202,25 +190,25 @@ describe("context.continueAsNew", () => {
         taskQueue: "tq",
         workflows: {
           counter: defineWorkflow({
-            input: z.object({
-              taskQueue: z.string(),
-              workflows: z.object({
-                counter: z.object({
-                  input: z.object({
-                    "~standard": z.object({ validate: z.unknown() }),
+            input: ss(
+              Schema.Struct({
+                taskQueue: Schema.String,
+                workflows: Schema.Struct({
+                  counter: Schema.Struct({
+                    input: Schema.Struct({
+                      "~standard": Schema.Struct({ validate: Schema.Unknown }),
+                    }),
                   }),
                 }),
               }),
-            }),
-            output: z.object({}),
+            ),
+            output: ss(Schema.Struct({})),
           }),
         },
       });
 
       const continueAsNew = createContinueAsNew(looseCounterContract, "counter");
 
-      // Called with a single arg → arg2 is undefined → not a string → must
-      // be classified as same-workflow even though arg1 looks contract-y.
       await expect(continueAsNew(treacherousInput)).rejects.toThrow("__STUB_CONTINUE_AS_NEW__");
 
       expect(captured[0]?.options.workflowType).toBe("counter");
@@ -233,13 +221,13 @@ describe("context.continueAsNew", () => {
         taskQueue: "tq",
         workflows: {
           handler: defineWorkflow({
-            // Allow the treacherous shape through this workflow's input
-            // schema so we exercise *the dispatch*, not validation.
-            input: z.object({
-              taskQueue: z.string(),
-              workflows: z.null(),
-            }),
-            output: z.object({}),
+            input: ss(
+              Schema.Struct({
+                taskQueue: Schema.String,
+                workflows: Schema.NullOr(Schema.Struct({})),
+              }),
+            ),
+            output: ss(Schema.Struct({})),
           }),
         },
       });
@@ -249,8 +237,6 @@ describe("context.continueAsNew", () => {
         "__STUB_CONTINUE_AS_NEW__",
       );
 
-      // arg2 is a string, but arg1.workflows is null → check fails → routes
-      // as same-workflow. workflowType reflects the current workflow.
       expect(captured[0]?.options.workflowType).toBe("handler");
     });
   });

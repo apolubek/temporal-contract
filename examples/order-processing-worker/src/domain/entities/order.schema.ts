@@ -5,7 +5,7 @@
  * The schemas themselves are defined in the contract package.
  */
 
-import type { z } from "zod";
+import type { Schema } from "effect";
 import {
   OrderItemSchema,
   PaymentResultSchema,
@@ -13,7 +13,7 @@ import {
   ShippingResultSchema,
 } from "@temporal-contract/sample-order-processing-contract";
 
-export type OrderItem = z.infer<typeof OrderItemSchema>;
-export type PaymentResult = z.infer<typeof PaymentResultSchema>;
-export type InventoryReservation = z.infer<typeof InventoryReservationSchema>;
-export type ShippingResult = z.infer<typeof ShippingResultSchema>;
+export type OrderItem = Schema.Schema.Type<typeof OrderItemSchema>;
+export type PaymentResult = Schema.Schema.Type<typeof PaymentResultSchema>;
+export type InventoryReservation = Schema.Schema.Type<typeof InventoryReservationSchema>;
+export type ShippingResult = Schema.Schema.Type<typeof ShippingResultSchema>;

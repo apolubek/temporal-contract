@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import type {
   ActivityDefinition,
   AnyWorkflowDefinition,
@@ -12,18 +12,20 @@ import type {
   InferContractWorkflows,
 } from "./types.js";
 
+const ss = Schema.standardSchemaV1;
+
 describe("Core Types", () => {
   describe("ActivityDefinition", () => {
     it("should correctly define an activity", () => {
       const activityDef: ActivityDefinition = {
-        input: z.object({ orderId: z.string() }),
-        output: z.object({ success: z.boolean() }),
+        input: ss(Schema.Struct({ orderId: Schema.String })),
+        output: ss(Schema.Struct({ success: Schema.Boolean })),
       };
 
       expect(activityDef).toEqual(
         expect.objectContaining({
-          input: expect.any(Object),
-          output: expect.any(Object),
+          input: expect.anything(),
+          output: expect.anything(),
         }),
       );
     });
@@ -32,12 +34,12 @@ describe("Core Types", () => {
   describe("SignalDefinition", () => {
     it("should correctly define a signal", () => {
       const signalDef: SignalDefinition = {
-        input: z.object({ reason: z.string() }),
+        input: ss(Schema.Struct({ reason: Schema.String })),
       };
 
       expect(signalDef).toEqual(
         expect.objectContaining({
-          input: expect.any(Object),
+          input: expect.anything(),
         }),
       );
     });
@@ -46,14 +48,14 @@ describe("Core Types", () => {
   describe("QueryDefinition", () => {
     it("should correctly define a query", () => {
       const queryDef: QueryDefinition = {
-        input: z.object({ detailed: z.boolean() }),
-        output: z.object({ status: z.string() }),
+        input: ss(Schema.Struct({ detailed: Schema.Boolean })),
+        output: ss(Schema.Struct({ status: Schema.String })),
       };
 
       expect(queryDef).toEqual(
         expect.objectContaining({
-          input: expect.any(Object),
-          output: expect.any(Object),
+          input: expect.anything(),
+          output: expect.anything(),
         }),
       );
     });
@@ -62,14 +64,14 @@ describe("Core Types", () => {
   describe("UpdateDefinition", () => {
     it("should correctly define an update", () => {
       const updateDef: UpdateDefinition = {
-        input: z.object({ newValue: z.number() }),
-        output: z.object({ updated: z.boolean() }),
+        input: ss(Schema.Struct({ newValue: Schema.Number })),
+        output: ss(Schema.Struct({ updated: Schema.Boolean })),
       };
 
       expect(updateDef).toEqual(
         expect.objectContaining({
-          input: expect.any(Object),
-          output: expect.any(Object),
+          input: expect.anything(),
+          output: expect.anything(),
         }),
       );
     });
@@ -78,24 +80,24 @@ describe("Core Types", () => {
   describe("WorkflowDefinition", () => {
     it("should correctly define a workflow with activities", () => {
       const workflowDef: AnyWorkflowDefinition = {
-        input: z.object({ orderId: z.string() }),
-        output: z.object({ success: z.boolean() }),
+        input: ss(Schema.Struct({ orderId: Schema.String })),
+        output: ss(Schema.Struct({ success: Schema.Boolean })),
         activities: {
           processPayment: {
-            input: z.object({ amount: z.number() }),
-            output: z.object({ transactionId: z.string() }),
+            input: ss(Schema.Struct({ amount: Schema.Number })),
+            output: ss(Schema.Struct({ transactionId: Schema.String })),
           },
         },
       };
 
       expect(workflowDef).toEqual(
         expect.objectContaining({
-          input: expect.any(Object),
-          output: expect.any(Object),
+          input: expect.anything(),
+          output: expect.anything(),
           activities: expect.objectContaining({
             processPayment: expect.objectContaining({
-              input: expect.any(Object),
-              output: expect.any(Object),
+              input: expect.anything(),
+              output: expect.anything(),
             }),
           }),
         }),
@@ -104,11 +106,11 @@ describe("Core Types", () => {
 
     it("should correctly define a workflow with signals", () => {
       const workflowDef: AnyWorkflowDefinition = {
-        input: z.object({ orderId: z.string() }),
-        output: z.object({ success: z.boolean() }),
+        input: ss(Schema.Struct({ orderId: Schema.String })),
+        output: ss(Schema.Struct({ success: Schema.Boolean })),
         signals: {
           cancel: {
-            input: z.object({ reason: z.string() }),
+            input: ss(Schema.Struct({ reason: Schema.String })),
           },
         },
       };
@@ -116,7 +118,7 @@ describe("Core Types", () => {
       expect(workflowDef).toEqual(
         expect.objectContaining({
           signals: expect.objectContaining({
-            cancel: expect.objectContaining({ input: expect.any(Object) }),
+            cancel: expect.objectContaining({ input: expect.anything() }),
           }),
         }),
       );
@@ -124,12 +126,12 @@ describe("Core Types", () => {
 
     it("should correctly define a workflow with queries", () => {
       const workflowDef: AnyWorkflowDefinition = {
-        input: z.object({ orderId: z.string() }),
-        output: z.object({ success: z.boolean() }),
+        input: ss(Schema.Struct({ orderId: Schema.String })),
+        output: ss(Schema.Struct({ success: Schema.Boolean })),
         queries: {
           getStatus: {
-            input: z.object({ detailed: z.boolean() }),
-            output: z.object({ status: z.string() }),
+            input: ss(Schema.Struct({ detailed: Schema.Boolean })),
+            output: ss(Schema.Struct({ status: Schema.String })),
           },
         },
       };
@@ -138,8 +140,8 @@ describe("Core Types", () => {
         expect.objectContaining({
           queries: expect.objectContaining({
             getStatus: expect.objectContaining({
-              input: expect.any(Object),
-              output: expect.any(Object),
+              input: expect.anything(),
+              output: expect.anything(),
             }),
           }),
         }),
@@ -148,12 +150,12 @@ describe("Core Types", () => {
 
     it("should correctly define a workflow with updates", () => {
       const workflowDef: AnyWorkflowDefinition = {
-        input: z.object({ orderId: z.string() }),
-        output: z.object({ success: z.boolean() }),
+        input: ss(Schema.Struct({ orderId: Schema.String })),
+        output: ss(Schema.Struct({ success: Schema.Boolean })),
         updates: {
           changeQuantity: {
-            input: z.object({ quantity: z.number() }),
-            output: z.object({ updated: z.boolean() }),
+            input: ss(Schema.Struct({ quantity: Schema.Number })),
+            output: ss(Schema.Struct({ updated: Schema.Boolean })),
           },
         },
       };
@@ -162,8 +164,8 @@ describe("Core Types", () => {
         expect.objectContaining({
           updates: expect.objectContaining({
             changeQuantity: expect.objectContaining({
-              input: expect.any(Object),
-              output: expect.any(Object),
+              input: expect.anything(),
+              output: expect.anything(),
             }),
           }),
         }),
@@ -177,8 +179,8 @@ describe("Core Types", () => {
         taskQueue: "test-queue",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ success: z.boolean() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ success: Schema.Boolean })),
           },
         },
       };
@@ -188,8 +190,8 @@ describe("Core Types", () => {
           taskQueue: "test-queue",
           workflows: expect.objectContaining({
             processOrder: expect.objectContaining({
-              input: expect.any(Object),
-              output: expect.any(Object),
+              input: expect.anything(),
+              output: expect.anything(),
             }),
           }),
         }),
@@ -201,14 +203,14 @@ describe("Core Types", () => {
         taskQueue: "test-queue",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ success: z.boolean() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ success: Schema.Boolean })),
           },
         },
         activities: {
           log: {
-            input: z.object({ message: z.string() }),
-            output: z.void(),
+            input: ss(Schema.Struct({ message: Schema.String })),
+            output: ss(Schema.Void),
           },
         },
       };
@@ -216,7 +218,7 @@ describe("Core Types", () => {
       expect(contract).toEqual(
         expect.objectContaining({
           activities: expect.objectContaining({
-            log: expect.objectContaining({ input: expect.any(Object), output: expect.any(Object) }),
+            log: expect.objectContaining({ input: expect.anything(), output: expect.anything() }),
           }),
         }),
       );
@@ -229,12 +231,12 @@ describe("Core Types", () => {
         taskQueue: "test",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ success: z.boolean() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ success: Schema.Boolean })),
           },
           sendNotification: {
-            input: z.object({ userId: z.string() }),
-            output: z.void(),
+            input: ss(Schema.Struct({ userId: Schema.String })),
+            output: ss(Schema.Void),
           },
         },
       } satisfies ContractDefinition;
@@ -253,12 +255,12 @@ describe("Core Types", () => {
         workflows: {},
         activities: {
           log: {
-            input: z.object({ message: z.string() }),
-            output: z.void(),
+            input: ss(Schema.Struct({ message: Schema.String })),
+            output: ss(Schema.Void),
           },
           sendEmail: {
-            input: z.object({ to: z.string() }),
-            output: z.object({ messageId: z.string() }),
+            input: ss(Schema.Struct({ to: Schema.String })),
+            output: ss(Schema.Struct({ messageId: Schema.String })),
           },
         },
       } satisfies ContractDefinition;
@@ -276,8 +278,8 @@ describe("Core Types", () => {
         taskQueue: "test",
         workflows: {
           processOrder: {
-            input: z.object({ orderId: z.string() }),
-            output: z.object({ success: z.boolean() }),
+            input: ss(Schema.Struct({ orderId: Schema.String })),
+            output: ss(Schema.Struct({ success: Schema.Boolean })),
           },
         },
       } satisfies ContractDefinition;
@@ -288,8 +290,8 @@ describe("Core Types", () => {
       expect(workflows).toEqual(
         expect.objectContaining({
           processOrder: expect.objectContaining({
-            input: expect.any(Object),
-            output: expect.any(Object),
+            input: expect.anything(),
+            output: expect.anything(),
           }),
         }),
       );

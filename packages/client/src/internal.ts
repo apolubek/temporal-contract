@@ -14,8 +14,8 @@ import {
   WorkflowNotFoundError as TemporalWorkflowNotFoundError,
 } from "@temporalio/common";
 import type { AnyWorkflowDefinition, SearchAttributeDefinition } from "@temporal-contract/contract";
-import { _internal_makeResultAsync } from "@temporal-contract/contract/result-async";
-import { ok, err, type ResultAsync, type Result } from "neverthrow";
+import { _internal_runEffect } from "@temporal-contract/contract/internal-effect";
+import { Effect, Either } from "effect";
 import {
   RuntimeClientError,
   type TemporalFailure,
@@ -30,10 +30,10 @@ import {
  * Temporal client honours indexing when starting the workflow.
  *
  * Workflows without a `searchAttributes` block (or callers passing no
- * values) resolve to `ok(undefined)`, matching the Temporal SDK's
+ * values) resolve to `Either.right(undefined)`, matching the Temporal SDK's
  * "absent ≠ empty" semantics.
  *
- * Returns `err(RuntimeClientError)` on unknown keys. The TypeScript
+ * Returns `Either.left(RuntimeClientError)` on unknown keys. The TypeScript
  * surface already gates the happy path; the runtime check catches typed
  * escape hatches (`as never`, `as any`, raw-call interop) where a typo
  * would otherwise silently drop the attribute, leaving the workflow
@@ -43,8 +43,8 @@ export function toTypedSearchAttributes(
   workflowDef: AnyWorkflowDefinition,
   workflowName: string,
   values: Record<string, unknown> | undefined,
-): Result<TypedSearchAttributes | undefined, RuntimeClientError> {
-  if (!values) return ok(undefined);
+): Either.Either<TypedSearchAttributes | undefined, RuntimeClientError> {
+  if (!values) return Either.right(undefined);
   // Workflows that omit the `searchAttributes` block declare none. Treat
   // that as an empty declared map so a caller passing values still hits
   // the per-key "undeclared" check below — silently dropping them would
@@ -58,7 +58,7 @@ export function toTypedSearchAttributes(
     if (value === undefined) continue;
     const def = declared[name];
     if (!def) {
-      return err(
+      return Either.left(
         new RuntimeClientError(
           "searchAttributes",
           new Error(
@@ -71,30 +71,23 @@ export function toTypedSearchAttributes(
     const key = defineSearchAttributeKey(name, def.kind);
     pairs.push({ key, value } as SearchAttributePair);
   }
-  return ok(pairs.length > 0 ? new TypedSearchAttributes(pairs) : undefined);
+  return Either.right(pairs.length > 0 ? new TypedSearchAttributes(pairs) : undefined);
 }
 
 /**
- * Wrap an async result-producing function in a `ResultAsync`, catching any
- * unhandled rejection as a `RuntimeClientError("unexpected", error)`.
- *
- * The work function is expected to handle its own domain errors and return
- * an `err(...)` for them; the catch here is a safety net for thrown
- * exceptions the work didn't anticipate.
+ * Wrap an `Effect<T, E>` with defect-catching so unexpected throws
+ * (sync errors, rejected promises inside the Effect) are routed through
+ * `RuntimeClientError("unexpected", ...)` into the typed error channel
+ * instead of escaping as unhandled defects.
  *
  * Used by `client.ts` (workflow operations) and `schedule.ts` (schedule
- * operations) so the unexpected-rejection shape is identical across the
- * typed client surface. Delegates to `_internal_makeResultAsync` from
- * `@temporal-contract/contract` so the same wrapper is shared between the
- * client and worker packages.
+ * operations) so the unexpected-defect shape is identical across the
+ * typed client surface.
  */
-export function makeResultAsync<T, E>(
-  work: () => Promise<Result<T, E>>,
-): ResultAsync<T, E | RuntimeClientError> {
-  return _internal_makeResultAsync<T, E | RuntimeClientError>(
-    work,
-    (e) => new RuntimeClientError("unexpected", e),
-  );
+export function wrapClientEffect<T, E>(
+  effect: Effect.Effect<T, E>,
+): Effect.Effect<T, E | RuntimeClientError> {
+  return _internal_runEffect(effect, (e) => new RuntimeClientError("unexpected", e));
 }
 
 /**

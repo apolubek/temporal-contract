@@ -36,50 +36,41 @@
         "default": "./dist/index.cjs"
       }
     },
-    "./result-async": {
+    "./internal-effect": {
       "import": {
-        "types": "./dist/result-async.d.mts",
-        "default": "./dist/result-async.mjs"
+        "types": "./dist/internal-effect.d.mts",
+        "default": "./dist/internal-effect.mjs"
       },
       "require": {
-        "types": "./dist/result-async.d.cts",
-        "default": "./dist/result-async.cjs"
+        "types": "./dist/internal-effect.d.cts",
+        "default": "./dist/internal-effect.cjs"
       }
     },
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsdown src/index.ts src/result-async.ts --format cjs,esm --dts --clean",
+    "build": "tsdown src/index.ts src/internal-effect.ts --format cjs,esm --dts --clean",
     "build:docs": "typedoc",
-    "dev": "tsdown src/index.ts src/result-async.ts --format cjs,esm --dts --watch",
+    "dev": "tsdown src/index.ts src/internal-effect.ts --format cjs,esm --dts --watch",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@standard-schema/spec": "catalog:",
-    "zod": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@temporal-contract/tsconfig": "workspace:*",
     "@temporal-contract/typedoc": "workspace:*",
     "@vitest/coverage-v8": "catalog:",
     "arktype": "catalog:",
-    "neverthrow": "catalog:",
     "tsdown": "catalog:",
     "typedoc": "catalog:",
     "typedoc-plugin-markdown": "catalog:",
     "typescript": "catalog:",
     "valibot": "catalog:",
     "vitest": "catalog:"
-  },
-  "peerDependencies": {
-    "neverthrow": "^8"
-  },
-  "peerDependenciesMeta": {
-    "neverthrow": {
-      "optional": true
-    }
   },
   "engines": {
     "node": ">=22.19.0"

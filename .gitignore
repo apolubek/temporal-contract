@@ -38,3 +38,5 @@ coverage/
 packages/*/docs/
 docs/api/*/
 .claude/
+
+.omc

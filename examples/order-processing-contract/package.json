@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@temporal-contract/contract": "workspace:*",
-    "zod": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@temporal-contract/tsconfig": "workspace:*",

@@ -6,7 +6,9 @@ import {
   defineUpdate,
   defineWorkflow,
 } from "@temporal-contract/contract";
-import { z } from "zod";
+import { Schema } from "effect";
+
+const ss = Schema.standardSchemaV1;
 
 /**
  * Test contract for integration tests
@@ -17,129 +19,101 @@ export const testContract = defineContract({
   workflows: {
     // Simple workflow for basic testing
     simpleWorkflow: defineWorkflow({
-      input: z.object({
-        value: z.string(),
-      }),
-      output: z.object({
-        result: z.string(),
-      }),
+      input: ss(Schema.Struct({ value: Schema.String })),
+      output: ss(Schema.Struct({ result: Schema.String })),
     }),
 
     // Workflow with its own activities
     workflowWithActivities: defineWorkflow({
-      input: z.object({
-        orderId: z.string(),
-        amount: z.number(),
-      }),
-      output: z.object({
-        orderId: z.string(),
-        status: z.enum(["success", "failed"]),
-        transactionId: z.string().optional(),
-        reason: z.string().optional(),
-      }),
+      input: ss(
+        Schema.Struct({
+          orderId: Schema.String,
+          amount: Schema.Number,
+        }),
+      ),
+      output: ss(
+        Schema.Union(
+          Schema.Struct({
+            orderId: Schema.String,
+            status: Schema.Literal("success"),
+            transactionId: Schema.String,
+          }),
+          Schema.Struct({
+            orderId: Schema.String,
+            status: Schema.Literal("failed"),
+            reason: Schema.String,
+          }),
+        ),
+      ),
       activities: {
         processPayment: defineActivity({
-          input: z.object({
-            amount: z.number(),
-          }),
-          output: z.object({
-            transactionId: z.string(),
-            success: z.boolean(),
-          }),
+          input: ss(Schema.Struct({ amount: Schema.Number })),
+          output: ss(
+            Schema.Struct({
+              transactionId: Schema.String,
+              success: Schema.Boolean,
+            }),
+          ),
         }),
         validateOrder: defineActivity({
-          input: z.object({
-            orderId: z.string(),
-          }),
-          output: z.object({
-            valid: z.boolean(),
-          }),
+          input: ss(Schema.Struct({ orderId: Schema.String })),
+          output: ss(Schema.Struct({ valid: Schema.Boolean })),
         }),
       },
     }),
 
     // Workflow with signals, queries, and updates
     interactiveWorkflow: defineWorkflow({
-      input: z.object({
-        initialValue: z.number(),
-      }),
-      output: z.object({
-        finalValue: z.number(),
-      }),
+      input: ss(Schema.Struct({ initialValue: Schema.Number })),
+      output: ss(Schema.Struct({ finalValue: Schema.Number })),
       signals: {
         increment: defineSignal({
-          input: z.object({
-            amount: z.number(),
-          }),
+          input: ss(Schema.Struct({ amount: Schema.Number })),
         }),
       },
       queries: {
         getCurrentValue: defineQuery({
-          input: z.object({}),
-          output: z.object({
-            value: z.number(),
-          }),
+          input: ss(Schema.Struct({})),
+          output: ss(Schema.Struct({ value: Schema.Number })),
         }),
       },
       updates: {
         multiply: defineUpdate({
-          input: z.object({
-            factor: z.number(),
-          }),
-          output: z.object({
-            newValue: z.number(),
-          }),
+          input: ss(Schema.Struct({ factor: Schema.Number })),
+          output: ss(Schema.Struct({ newValue: Schema.Number })),
         }),
       },
     }),
 
     // Parent workflow that starts child workflows
     parentWorkflow: defineWorkflow({
-      input: z.object({
-        count: z.number(),
-      }),
-      output: z.object({
-        results: z.array(z.string()),
-      }),
+      input: ss(Schema.Struct({ count: Schema.Number })),
+      output: ss(Schema.Struct({ results: Schema.Array(Schema.String) })),
     }),
 
     // Child workflow to be called from parent
     childWorkflow: defineWorkflow({
-      input: z.object({
-        id: z.number(),
-      }),
-      output: z.object({
-        message: z.string(),
-      }),
+      input: ss(Schema.Struct({ id: Schema.Number })),
+      output: ss(Schema.Struct({ message: Schema.String })),
     }),
 
     // Workflow that calls a failable activity for error handling tests
     workflowWithFailableActivity: defineWorkflow({
-      input: z.object({
-        shouldFail: z.boolean(),
-      }),
-      output: z.object({
-        success: z.boolean(),
-      }),
+      input: ss(Schema.Struct({ shouldFail: Schema.Boolean })),
+      output: ss(Schema.Struct({ success: Schema.Boolean })),
     }),
   },
   activities: {
     // Global activity available to all workflows
     logMessage: defineActivity({
-      input: z.object({
-        message: z.string(),
-      }),
-      output: z.object({}),
+      input: ss(Schema.Struct({ message: Schema.String })),
+      output: ss(Schema.Struct({})),
     }),
 
     // Activity that can fail
     failableActivity: defineActivity({
-      input: z.object({
-        shouldFail: z.boolean(),
-      }),
-      output: z.object({
-        success: z.boolean(),
-      }),
+      input: ss(Schema.Struct({ shouldFail: Schema.Boolean })),
+      output: ss(Schema.Struct({ success: Schema.Boolean })),
     }),
   },
 });

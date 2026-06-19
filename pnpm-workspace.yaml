@@ -50,6 +50,7 @@ catalog:
   "@types/node": 24.13.2
   "@vitest/coverage-v8": 4.1.8
   arktype: 2.2.0
+  effect: 3.21.3
   knip: 6.16.1
   lefthook: 2.1.9
   neverthrow: 8.2.0

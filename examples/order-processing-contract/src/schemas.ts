@@ -1,48 +1,48 @@
-import { z } from "zod";
+import { Schema } from "effect";
 
 /**
  * Domain Schemas - Source of truth for business entities
  */
 
-export const OrderItemSchema = z.object({
-  productId: z.string(),
-  quantity: z.number().positive(),
-  price: z.number().positive(),
+export const OrderItemSchema = Schema.Struct({
+  productId: Schema.String,
+  quantity: Schema.Number.pipe(Schema.positive()),
+  price: Schema.Number.pipe(Schema.positive()),
 });
 
-export const OrderSchema = z.object({
-  orderId: z.string(),
-  customerId: z.string(),
-  items: z.array(OrderItemSchema),
-  totalAmount: z.number().positive(),
+export const OrderSchema = Schema.Struct({
+  orderId: Schema.String,
+  customerId: Schema.String,
+  items: Schema.Array(OrderItemSchema),
+  totalAmount: Schema.Number.pipe(Schema.positive()),
 });
 
-export const PaymentResultSchema = z.discriminatedUnion("status", [
-  z.object({
-    status: z.literal("success"),
-    transactionId: z.string(),
-    paidAmount: z.number(),
+export const PaymentResultSchema = Schema.Union(
+  Schema.Struct({
+    status: Schema.Literal("success"),
+    transactionId: Schema.String,
+    paidAmount: Schema.Number,
   }),
-  z.object({
-    status: z.literal("failed"),
+  Schema.Struct({
+    status: Schema.Literal("failed"),
   }),
-]);
+);
 
-export const InventoryReservationSchema = z.object({
-  reserved: z.boolean(),
-  reservationId: z.string().optional(),
+export const InventoryReservationSchema = Schema.Struct({
+  reserved: Schema.Boolean,
+  reservationId: Schema.optional(Schema.String),
 });
 
-export const ShippingResultSchema = z.object({
-  trackingNumber: z.string(),
-  estimatedDelivery: z.string(),
+export const ShippingResultSchema = Schema.Struct({
+  trackingNumber: Schema.String,
+  estimatedDelivery: Schema.String,
 });
 
-export const OrderResultSchema = z.object({
-  orderId: z.string(),
-  status: z.enum(["completed", "failed"]),
-  transactionId: z.string().optional(),
-  trackingNumber: z.string().optional(),
-  failureReason: z.string().optional(),
-  errorCode: z.string().optional(),
+export const OrderResultSchema = Schema.Struct({
+  orderId: Schema.String,
+  status: Schema.Literal("completed", "failed"),
+  transactionId: Schema.optional(Schema.String),
+  trackingNumber: Schema.optional(Schema.String),
+  failureReason: Schema.optional(Schema.String),
+  errorCode: Schema.optional(Schema.String),
 });

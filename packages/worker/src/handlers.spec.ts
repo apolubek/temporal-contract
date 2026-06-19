@@ -16,8 +16,10 @@
  * Closes #185.
  */
 import { describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { Schema } from "effect";
 import { defineWorkflow } from "@temporal-contract/contract";
+
+const ss = Schema.standardSchemaV1;
 
 const captured: Array<{
   kind: string;
@@ -68,16 +70,19 @@ const asyncStringSchema = {
 };
 
 const workflow = defineWorkflow({
-  input: z.object({ id: z.string() }),
-  output: z.object({}),
+  input: ss(Schema.Struct({ id: Schema.String })),
+  output: ss(Schema.Struct({})),
   signals: {
-    cancel: { input: z.tuple([z.object({ reason: z.string() })]) },
+    cancel: { input: ss(Schema.Tuple(Schema.Struct({ reason: Schema.String }))) },
   },
   queries: {
-    progress: { input: z.tuple([]), output: z.number() },
+    progress: { input: ss(Schema.Tuple()), output: ss(Schema.Number) },
   },
   updates: {
-    bumpAttempt: { input: z.tuple([z.number()]), output: z.object({ attempt: z.number() }) },
+    bumpAttempt: {
+      input: ss(Schema.Tuple(Schema.Number)),
+      output: ss(Schema.Struct({ attempt: Schema.Number })),
+    },
   },
 });
 
@@ -91,8 +96,6 @@ describe("bindSignalHandler", () => {
     expect(entry).toBeDefined();
     await entry!.impl([{ reason: "user requested" }]);
 
-    // The signal's input schema is `z.tuple([{ reason }])`, so the
-    // validated value the handler receives is the parsed tuple.
     expect(handler).toHaveBeenCalledWith([{ reason: "user requested" }]);
   });
 
@@ -100,7 +103,6 @@ describe("bindSignalHandler", () => {
     captured.length = 0;
     bindSignalHandler(workflow, "probe", "cancel", vi.fn() as never);
     const entry = captured.find((c) => c.kind === "signal" && c.name === "cancel")!;
-    // Wrong shape — missing `reason`.
     await expect(entry.impl([{ wrongField: 1 }])).rejects.toBeInstanceOf(
       SignalInputValidationError,
     );
@@ -108,8 +110,8 @@ describe("bindSignalHandler", () => {
 
   it("throws a clear error when the workflow has no signals block", () => {
     const noSignals = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
     });
     expect(() => bindSignalHandler(noSignals, "probe", "cancel", vi.fn() as never)).toThrow(
       /workflow "probe" has no signals/,
@@ -139,13 +141,11 @@ describe("bindQueryHandler", () => {
     captured.length = 0;
     bindQueryHandler(workflow, "probe", "progress", vi.fn().mockReturnValue(0) as never);
     const entry = captured.find((c) => c.kind === "query" && c.name === "progress")!;
-    // Pass a non-tuple input.
     expect(() => entry.impl(["bad"])).toThrow(QueryInputValidationError);
   });
 
   it("throws QueryOutputValidationError when handler returns a value the contract rejects", () => {
     captured.length = 0;
-    // Handler returns wrong type (string instead of number) — output schema rejects.
     bindQueryHandler(
       workflow,
       "probe",
@@ -159,10 +159,10 @@ describe("bindQueryHandler", () => {
   it("throws a clear error when input validation is async (Temporal queries must be sync)", () => {
     captured.length = 0;
     const wfWithAsyncQuery = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       queries: {
-        progress: { input: asyncStringSchema, output: z.number() },
+        progress: { input: asyncStringSchema, output: ss(Schema.Number) },
       },
     });
     bindQueryHandler(wfWithAsyncQuery, "probe", "progress", vi.fn().mockReturnValue(1) as never);
@@ -173,10 +173,10 @@ describe("bindQueryHandler", () => {
   it("throws a clear error when output validation is async", () => {
     captured.length = 0;
     const wfWithAsyncOutput = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       queries: {
-        progress: { input: z.tuple([]), output: asyncStringSchema },
+        progress: { input: ss(Schema.Tuple()), output: asyncStringSchema },
       },
     });
     bindQueryHandler(wfWithAsyncOutput, "probe", "progress", vi.fn().mockReturnValue("x") as never);
@@ -186,8 +186,8 @@ describe("bindQueryHandler", () => {
 
   it("throws a clear error when the workflow has no queries block", () => {
     const noQueries = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
     });
     expect(() => bindQueryHandler(noQueries, "probe", "progress", vi.fn() as never)).toThrow(
       /workflow "probe" has no queries/,
@@ -208,13 +208,6 @@ describe("bindUpdateHandler", () => {
   });
 
   it("registers a synchronous validator alongside the handler (admission-time rejection)", () => {
-    // Temporal's `setHandler` for updates accepts an optional `validator`
-    // option. Validators run synchronously *before* the update is admitted —
-    // throwing rejects the update at admission with no workflow history
-    // event written, and the client sees `WorkflowUpdateValidationRejectedError`
-    // instead of `WorkflowUpdateFailedError`. Without the validator slot the
-    // input-validation failure path produces a history scar for every
-    // malformed update, which is a free correctness win to fix.
     captured.length = 0;
     bindUpdateHandler(workflow, "probe", "bumpAttempt", (async () => ({ attempt: 0 })) as never);
     const entry = captured.find((c) => c.kind === "update" && c.name === "bumpAttempt")!;
@@ -225,9 +218,6 @@ describe("bindUpdateHandler", () => {
     captured.length = 0;
     bindUpdateHandler(workflow, "probe", "bumpAttempt", (async () => ({ attempt: 0 })) as never);
     const entry = captured.find((c) => c.kind === "update" && c.name === "bumpAttempt")!;
-    // Drive the validator directly — this is what Temporal does at update
-    // admission. The thrown error must be the typed validation error class
-    // (which, on the client side, becomes `WorkflowUpdateValidationRejectedError`).
     expect(() => entry.validator!(["not a number"])).toThrow(UpdateInputValidationError);
   });
 
@@ -239,18 +229,15 @@ describe("bindUpdateHandler", () => {
   });
 
   it("validator throws a clear error when the input schema is async (Temporal validators must be sync)", () => {
-    // Temporal's update validator slot is documented as synchronous —
-    // returning a Promise from the validator silently breaks admission
-    // semantics. Standard Schema permits async validate(), so the typical
-    // offender is Zod with `.refine(async)` on an update input. We surface
-    // that as a clear error at validator-call time, mirroring how
-    // bindQueryHandler handles the same situation.
     captured.length = 0;
     const wfWithAsyncUpdate = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
       updates: {
-        bumpAttempt: { input: asyncStringSchema, output: z.object({ attempt: z.number() }) },
+        bumpAttempt: {
+          input: asyncStringSchema,
+          output: ss(Schema.Struct({ attempt: Schema.Number })),
+        },
       },
     });
     bindUpdateHandler(wfWithAsyncUpdate, "probe", "bumpAttempt", (async () => ({
@@ -265,7 +252,6 @@ describe("bindUpdateHandler", () => {
     const handler = vi.fn(async () => ({ attempt: 9 }));
     bindUpdateHandler(workflow, "probe", "bumpAttempt", handler as never);
     const entry = captured.find((c) => c.kind === "update" && c.name === "bumpAttempt")!;
-    // Validator passes, then handler is invoked with the parsed input.
     expect(() => entry.validator!([9])).not.toThrow();
     const result = await entry.impl([9]);
     expect(handler).toHaveBeenCalledWith([9]);
@@ -276,15 +262,13 @@ describe("bindUpdateHandler", () => {
     captured.length = 0;
     bindUpdateHandler(workflow, "probe", "bumpAttempt", (async () => ({ wrongKey: 1 })) as never);
     const entry = captured.find((c) => c.kind === "update" && c.name === "bumpAttempt")!;
-    // Output validation runs inside the handler body (post-admission), so
-    // its error class is unchanged.
     await expect(entry.impl([1])).rejects.toBeInstanceOf(UpdateOutputValidationError);
   });
 
   it("throws a clear error when the workflow has no updates block", () => {
     const noUpdates = defineWorkflow({
-      input: z.object({}),
-      output: z.object({}),
+      input: ss(Schema.Struct({})),
+      output: ss(Schema.Struct({})),
     });
     expect(() => bindUpdateHandler(noUpdates, "probe", "bumpAttempt", vi.fn() as never)).toThrow(
       /workflow "probe" has no updates/,
